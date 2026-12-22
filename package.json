@@ -1,0 +1,10 @@
+{
+  "name": "subway-3d",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The New York City subway in 3D, with live train positions from the MTA's real-time feeds.",
+  "scripts": { "start": "node server.js", "test": "node --test test.js" },
+  "engines": { "node": ">=20" },
+  "dependencies": { "gtfs-realtime-bindings": "^2.2.0" }
+}
