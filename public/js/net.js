@@ -193,9 +193,9 @@ export class Net {
   due(t, k, now) { return !(k === t.nx && t.here) && (t.R || t.A)[k] < now + 5; }
   arrivals(place, now, timetable) {
     const lv = !timetable && this.liveTrips; if (!lv) this.loadDay(now); const ids = new Set(place.members.map(m => m.i)), o = [], seen = new Set();
-    const put = (id, p, k, at, due) => { const s = this.stations[p.stops[k]], dir = this.dir(p); o.push({ id, route: p.route, head: p.head, at, dir, way: s[dir] && s[dir] !== 'Last Stop' ? s[dir] : 'To ' + p.head, due: !!due }); };
+    const put = (id, p, k, at, due, here) => { const s = this.stations[p.stops[k]], dir = this.dir(p); o.push({ id, route: p.route, head: p.head, at, dir, way: s[dir] && s[dir] !== 'Last Stop' ? s[dir] : 'To ' + p.head, due: !!due, here: !!here }); };
     for (const t of this.trains.values()) { // trains on the map first, so the list and the map always agree
-      if (!t.A) continue; seen.add(t.id); const k = t.p.stops.findIndex((s, i) => i >= t.nx && ids.has(s)); if (k < 0 || k === t.p.stops.length - 1) continue; const at = this.eta(t, k, now); if (at < now + 2700) put(t.id, t.p, k, at, this.due(t, k, now));
+      if (!t.A) continue; seen.add(t.id); const k = t.p.stops.findIndex((s, i) => i >= t.nx && ids.has(s)); if (k < 0 || k === t.p.stops.length - 1) continue; const at = this.eta(t, k, now); if (at < now + 2700) put(t.id, t.p, k, at, this.due(t, k, now), k === t.nx && t.here);
     }
     for (const t of lv || this.trips) {
       if (!lv) { if (t.t0 > now + 2700) break; if (t.t1 < now) continue; } if (seen.has(t.id)) continue;

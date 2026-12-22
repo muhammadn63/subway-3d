@@ -6,7 +6,7 @@
   "description": "The New York City subway in 3D, with live train positions from the MTA's real-time feeds.",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/app.test.js test/code.test.js",
+    "test": "node --test test/app.test.js test/code.test.js test/trip.test.js",
     "check": "node check-live.js",
     "accuracy": "node test/run-sim.mjs new 30"
   },

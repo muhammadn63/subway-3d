@@ -249,6 +249,14 @@ export class World {
     }
     for (const [k, m] of this.chunks) { const d = Math.hypot(m.userData.x - x, m.userData.z - z); m.visible = near && d < R + 500; if (d > 7000) { this.scene.remove(m); m.dispose(); this.chunks.delete(k); } }
   }
+  // a planned trip: only the stretches ridden, one colour per train
+  route(list) {
+    for (const m of this.rt || []) { this.scene.remove(m); m.geometry.dispose(); m.material.dispose(); } this.rt = []; for (const { shape: s, from, to, color } of list || []) {
+      const x = [], y = [], z = [], put = q => { let k = 1; while (k < s.c.length - 1 && s.c[k] < q) k++; const u = Math.max(0, Math.min(1, (q - s.c[k - 1]) / (s.c[k] - s.c[k - 1] || 1))), f = a => a[k - 1] + (a[k] - a[k - 1]) * u; x.push(f(s.x)); y.push(f(s.y) + .5); z.push(f(s.z)); };
+      put(from); for (let k = 0; k < s.c.length; k++) if (s.c[k] > from + 1 && s.c[k] < to - 1) { x.push(s.x[k]); y.push(s.y[k] + .5); z.push(s.z[k]); } put(to);
+      const mt = ribbonMat({ polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -14 }, { grow: 'clamp(gd/330.,1.,60.)' }); mt.color.set(color); mt.emissive.set(color).multiplyScalar(.75); const m = new T.Mesh(ribbon([{ x, y, z, w: 1.5 }]), mt); m.frustumCulled = false; m.renderOrder = 9; this.scene.add(m); this.rt.push(m);
+    }
+  }
   // coloured line laid over one route's track
   trace(shape, color) {
     if (this.tr) { this.scene.remove(this.tr); this.tr.geometry.dispose(); this.tr = null; } if (!shape) return;

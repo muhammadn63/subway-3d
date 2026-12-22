@@ -1,8 +1,9 @@
 import * as T from './three.min.js';
-import { Net, nyc, badge, consist, level } from './net.js';
+import { Net, nyc, badge, consist, level, baseOf } from './net.js';
 import { World, U, widen } from './world.js';
 import { Replay } from './replay.js';
 import { light } from './sky.js';
+import { TripUI } from './tripui.js';
 
 const $ = id => document.getElementById(id), el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
 const still = matchMedia('(prefers-reduced-motion:reduce)').matches, clamp = (v, a, b) => v < a ? a : v > b ? b : v, FONT = '"Schibsted Grotesk","Helvetica Neue",Arial,sans-serif';
@@ -12,8 +13,9 @@ let fly = null, W = 0, H = 0, dpr = 1, lift = 0, shift = 0;
 const now = () => Date.now() / 1000;
 const color = r => '#' + (net.routes[r]?.[0] || '7C858C'), ink = r => '#' + (net.routes[r]?.[1] || 'FFFFFF');
 const bullet = r => { const b = el('i', 'b' + (r.length > 1 && r.endsWith('X') ? ' x' : ''), ''); b.append(el('span', '', badge(r))); b.style.background = color(r); b.style.color = ink(r); b.setAttribute('aria-label', (SHUTTLE[r] ? SHUTTLE[r] + ' Shuttle' : badge(r) + ' train')); b.setAttribute('role', 'img'); return b; };
-const when = (a, tn) => a.due ? 'Due' : mins(a.at - tn); // due: its time has come but it isn't at the platform yet
-const mins = s => s < 30 ? 'Now' : Math.max(1, Math.round(s / 60)) + ' min';
+const when = (a, tn) => a.here ? 'Now' : a.due ? 'Due' : mins(a.at - tn); // due: its time has come but it isn't at the platform yet
+const mins = s => s < 45 ? '<1 min' : // “Now” is only for a train standing at the platform
+  Math.max(1, Math.round(s / 60)) + ' min';
 const far = m => m < 300 ? Math.max(10, Math.round(m * 3.281 / 10) * 10) + ' ft' : (m / 1609).toFixed(1) + ' mi';
 
 const lineOrder = ['1', '2', '3', '4', '5', '6', '7', 'A', 'C', 'E', 'B', 'D', 'F', 'M', 'G', 'J', 'Z', 'L', 'N', 'Q', 'R', 'W', 'GS', 'FS', 'H', 'SI'];
@@ -58,7 +60,7 @@ const shown = t => !sel.line || t.route === sel.line || t.route[0] === sel.line[
 function drawCars() {
   const cp = cam.position, cnt = [0, 0], sets = [cars, blocks], G = glow.instanceMatrix.array; let lamps = 0;
   for (const t of net.trains.values()) {
-    const h = t.h, away = Math.hypot(h.x - cp.x, h.y - cp.y, h.z - cp.z), f = t.f = widen(away), c = rgb(t.route); if (!shown(t) || buried(t)) continue;
+    const h = t.h, away = Math.hypot(h.x - cp.x, h.y - cp.y, h.z - cp.z), f = t.f = widen(away), mine = !route || route.ids.has(t.id), c0 = rgb(t.route), c = route ? mine ? [c0[0] * 1.9 + .1, c0[1] * 1.9 + .1, c0[2] * 1.9 + .1] : [.3, .31, .33] : c0; if (!shown(t) || buried(t)) continue;
     if (Math.hypot(h.x - view.x, h.z - view.z) > 700) { let on = false; for (const k of [0, .5, 1]) { P1.k = 0; net.at(t.shape, t.s - t.L * k, P1); const p = proj(P1.x, P1.y, P1.z); if (p && p[0] > -W * .3 && p[0] < W * 1.3 && p[1] > -H * .3 && p[1] < H * 1.3) { on = true; break; } } if (!on) continue; }
     const S = away > 2200 ? 1 : 0, M = sets[S].instanceMatrix.array, C = sets[S].instanceColor.array; let n = cnt[S], q = t.s; P0.k = h.k; net.at(t.shape, q, P0);
     let ax = P0.x - P0.dz * P0.w * f, ay = P0.y, az = P0.z + P0.dx * P0.w * f;
@@ -79,6 +81,15 @@ const loading = () => replay?.src === 'recorded' && (replay.loading || replay.ga
 let replay = null, tape = null, waitingFeed = null, liveTrains = null;
 const clock = () => replay ? replay.t : now();
 const timetableOnly = () => !!replay && replay.src === 'timetable';
+
+/* ---------- a planned trip on the map ---------- */
+let trip = null, route = null, dim = 0; // route: what the chosen trip lights up
+function highlight(o, fit) {
+  if (!o) { if (route) { route = null; world.route(null); } return; } const legs = o.legs.filter(l => !l.done), key = legs.map(l => l.id + l.on + l.off + Math.round(l.dFrom)).join(); if (!legs.length) { route = null; world.route(null); return; }
+  if (route?.key !== key) { const places = new Map(), put = (p, word, r) => { const v = places.get(p) || places.set(p, { word, lines: [] }).get(p); if (!v.lines.includes(r)) v.lines.push(r); }; legs.forEach((l, i) => { put(l.board, i || o.now ? 'Change' : 'Start', baseOf(l.route)); put(l.alight, i === legs.length - 1 ? 'Arrive' : 'Change', baseOf(l.route)); }); route = { key, ids: new Set(legs.map(l => l.id)), places }; world.route(legs.map(l => ({ shape: net.shape(l.shape), from: l.dFrom, to: l.dTo, color: color(l.route) }))); }
+  if (!fit) return; let a = 1e9, b = -1e9, c = 1e9, d = -1e9; const at = {}; for (const l of legs) for (let q = l.dFrom; q <= l.dTo; q += 200) { at.k = 0; net.at(net.shape(l.shape), q, at); a = Math.min(a, at.x); b = Math.max(b, at.x); c = Math.min(c, at.z); d = Math.max(d, at.z); } sel.follow = sel.ride = false; flyTo({ x: (a + b) / 2, z: (c + d) / 2, dist: Math.max(1800, Math.hypot(b - a, d - c) * (W < 720 ? 2.3 : 1.65)), pitch: 1.05 }, 1500);
+}
+let toastT = 0; function toast(t) { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => $('toast').hidden = true, 6000); }
 
 /* ---------- camera ---------- */
 const lerpA = (a, b, u) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * u, held = new Set(), sunDir = new T.Vector3(.7, .6, .4);
@@ -102,7 +113,7 @@ function moveCam(ts, dt) {
     else view.y += (-24 * dig - view.y) * Math.min(1, dt * 3);
     const c = Math.cos(view.pitch), D = view.dist; cam.position.set(view.x + Math.cos(view.yaw) * c * D, view.y + Math.sin(view.pitch) * D, view.z + Math.sin(view.yaw) * c * D); cam.lookAt(view.x, view.y, view.z); U.eye.value.copy(cam.position); U.aim.value.set(view.x, view.y, view.z, sel.train && sel.follow && D < 700 ? 24 : 0);
     lens(38, Math.max(.5, D * .03), dt); cam.far = D * 30 + 6000; scene.fog.near = D * 1.6 + 500; scene.fog.far = D * 9 + 5000;
-    const open = !$('sheet').hidden, want = W < 720 && open ? $('sheet').offsetHeight * .5 : 0; lift += (want - lift) * Math.min(1, dt * 6); shift += ((W >= 720 && open ? -Math.min(150, W * .14) : 0) - shift) * Math.min(1, dt * 6); cam.setViewOffset(W, H, shift, lift, W, H);
+    const card = !$('trip').hidden ? $('trip') : !$('sheet').hidden && $('sheet'), open = !!card, want = W < 720 && open ? card.offsetHeight * .5 : 0; lift += (want - lift) * Math.min(1, dt * 6); shift += ((W >= 720 && open ? -Math.min(150, W * .14) : 0) - shift) * Math.min(1, dt * 6); cam.setViewOffset(W, H, shift, lift, W, H);
   }
   cam.updateMatrixWorld();
   const D = sel.cab ? 200 : view.dist, on = D < 3200 && veil < .99; sun.castShadow = on; if (on) { const r = clamp(D * 1.35, 140, 1700), s = sun.shadow.camera; if (Math.abs(s.right - r) > r * .08) { s.left = s.bottom = -r; s.right = s.top = r; s.near = 10; s.far = 7000; s.updateProjectionMatrix(); sun.shadow.normalBias = r / 700; } const q = r / 512, x = Math.round((view.x - Math.cos(view.yaw) * r * .4) / q) * q, z = Math.round((view.z - Math.sin(view.yaw) * r * .4) / q) * q; sun.target.position.set(x, 0, z); } sun.position.copy(sun.target.position).addScaledVector(sunDir, 3000); sun.target.updateMatrixWorld();
@@ -130,13 +141,13 @@ function shortcuts() {
   addEventListener('keydown', e => {
     if (e.metaKey || e.ctrlKey || e.altKey) return; const a = e.target, typing = a.matches?.('input:not([type=range]),textarea,select,[contenteditable]'), slider = a.matches?.('input[type=range]'), k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (k === 'Escape') { escape(); return; } if (typing) return;
-    if (k.startsWith('Arrow')) { if (slider || a.closest?.('#find,#board,#full,#alerts,#info')) return; held.add(k); e.preventDefault(); return; }
-    const on = { '/': () => { if ($('find').hidden) openFind(); $('q').focus(); }, r: rideKey, v: cabKey, u: () => setDig(!digTo), t: () => replay ? closeTime() : openTime(), '+': () => zoom(.8), '=': () => zoom(.8), '-': () => zoom(1.25), q: () => turn(-30, 0), e: () => turn(30, 0), '?': () => toggle('info') }[k];
+    if (k.startsWith('Arrow')) { if (slider || a.closest?.('#trip,#find,#board,#full,#alerts,#info')) return; held.add(k); e.preventDefault(); return; }
+    const on = { '/': () => { if ($('find').hidden) openFind(); $('q').focus(); }, r: rideKey, d: cabKey, v: cabKey, u: () => setDig(!digTo), t: () => trip.shown ? trip.close() : trip.open(), m: () => replay ? closeTime() : openTime(), '+': () => zoom(.8), '=': () => zoom(.8), '-': () => zoom(1.25), q: () => turn(-30, 0), e: () => turn(30, 0), '?': () => toggle('info') }[k];
     if (k === ' ' && replay && !a.closest?.('button')) { playPause(); e.preventDefault(); return; } if (on) { on(); e.preventDefault(); }
   });
   addEventListener('keyup', e => held.delete(e.key)); addEventListener('blur', () => held.clear());
 }
-function escape() { if (!$('find').hidden) { closeFind(); $('open').focus(); } else if (!$('info').hidden) $('info').hidden = true; else if (!$('alerts').hidden) $('alerts').hidden = true; else if (sel.cab) cab(false); else if (!$('sheet').hidden) back(); else if (replay) closeTime(); }
+function escape() { if (!$('find').hidden) { closeFind(); $('open').focus(); } else if (!$('info').hidden) $('info').hidden = true; else if (!$('alerts').hidden) $('alerts').hidden = true; else if (sel.cab) cab(false); else if (trip.shown) trip.close(); else if (!$('sheet').hidden) back(); else if (replay) closeTime(); }
 const centreTrain = () => sel.train || [...net.trains.values()].filter(shown).reduce((m, t) => { const d = Math.hypot(t.h.x - view.x, t.h.z - view.z); return !m || d < m[0] ? [d, t] : m; }, null)?.[1];
 function rideKey() { if (sel.cab) cab(false); const t = centreTrain(); if (!t) return; if (t !== sel.train) pickTrain(t); ride(); }
 function cabKey() { if (sel.cab) return cab(false); const t = centreTrain(); if (!t) return; if (t !== sel.train) pickTrain(t); cab(true); }
@@ -158,10 +169,10 @@ const over = (b, x, y, w, h) => x < b[2] && x + w > b[0] && y < b[3] && y + h > 
 const SPOTS = [[1, 0], [-1, 0], [0, -1], [0, 1], [.8, -.9], [-.8, -.9], [.8, .9], [-.8, .9]];
 function drawLabels(tnow, dt) {
   const g = O.g, N = dark(), D = sel.cab ? 60 : view.dist; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H); hits.length = 0; const taken = [[0, 0, W, 64]], trains = [], list = [];
-  for (const id of ['sheet', 'zoom', 'time', 'hud', 'legend']) if (!$(id).hidden) { const r = $(id).getBoundingClientRect(); taken.push([r.left, r.top, r.right, r.bottom]); }
+  for (const id of ['sheet', 'zoom', 'time', 'hud', 'legend', 'trip', 'tripbar', 'stale', 'alerts', 'info', 'toast']) if (!$(id).hidden) { const r = $(id).getBoundingClientRect(); taken.push([r.left, r.top, r.right, r.bottom]); }
   const dots = D > (sel.line ? 12000 : 7000), size = dots ? D > 20000 ? 6 : 8 : D < 2500 ? 22 : 18, up = Math.round(clamp(3600 / D, 0, 30));
   for (const t of net.trains.values()) {
-    if (!shown(t) || sel.cab && t === sel.train || buried(t) || sel.cab && veil > .5 && !ahead(t.h.x, t.h.z, t.h.raw)) continue; const h = t.h, f = t.f || 1, x = h.x - h.dz * h.w * f - h.dx * 4, z = h.z + h.dx * h.w * f - h.dz * 4, y = h.y + 4.2 * f, p = proj(x, y, z); if (!p || p[0] < -40 || p[0] > W + 40 || p[1] < -20 || p[1] > H + 40) continue;
+    if (!shown(t) || route && !route.ids.has(t.id) && t !== sel.train || sel.cab && t === sel.train || buried(t) || sel.cab && veil > .5 && !ahead(t.h.x, t.h.z, t.h.raw)) continue; const h = t.h, f = t.f || 1, x = h.x - h.dz * h.w * f - h.dx * 4, z = h.z + h.dx * h.w * f - h.dz * 4, y = h.y + 4.2 * f, p = proj(x, y, z); if (!p || p[0] < -40 || p[0] > W + 40 || p[1] < -20 || p[1] > H + 40) continue;
     const d = Math.hypot(x - cam.position.x, y - cam.position.y, z - cam.position.z); if (d > (sel.cab ? 900 : D * 9 + 1500) && t !== sel.train) continue; // no pile of badges on the horizon
     const s = t === sel.train ? 25 : size, r = s / 2 + 2; list.push({ t, p, d, s, a: dots ? null : proj(x + h.dx * d * .05, y, z + h.dz * d * .05) }); trains.push([p[0] - r, p[1] - up - r, p[0] + r, p[1] - up + r]);
   }
@@ -169,12 +180,12 @@ function drawLabels(tnow, dt) {
   // station names: move each one to the clearest spot around its station, and draw it above the trains
   const max = sel.cab ? 4 : D < 1500 ? 14 : D < 3500 ? 12 : D < 7000 ? 9 : 6, pad = D > 3500 ? 12 : 4, need = D > 26000 ? 7 : D > 15000 ? 6 : D > 7000 ? 5 : D > 4500 ? 2 : 1, st = []; g.font = `600 13px ${FONT}`; g.textBaseline = 'middle'; g.lineJoin = 'round';
   for (const s of net.places) {
-    if (sel.line ? !s.routes.includes(sel.line) : s.routes.length < need && s !== sel.place || sel.cab && veil > .5 && !(sel.train && net.placeOf.get(sel.train.p.stops[sel.train.nx]) === s && ahead(s.x, s.z, sel.train.h.raw))) { s.spot = null; continue; } const d = Math.hypot(s.x - cam.position.x, s.z - cam.position.z, cam.position.y), p = d > (sel.cab ? 700 : D * 5 + 900) ? null : proj(s.x, ly(s.y) + 1, s.z);
+    if (route ? !route.places.has(s) && s !== sel.place : sel.line ? !s.routes.includes(sel.line) : s.routes.length < need && s !== sel.place || sel.cab && veil > .5 && !(sel.train && net.placeOf.get(sel.train.p.stops[sel.train.nx]) === s && ahead(s.x, s.z, sel.train.h.raw))) { s.spot = null; continue; } const d = Math.hypot(s.x - cam.position.x, s.z - cam.position.z, cam.position.y), p = d > (sel.cab ? 700 : D * 5 + 900) ? null : proj(s.x, ly(s.y) + 1, s.z);
     if (!p || p[0] < -10 || p[0] > W + 10 || p[1] < 50 || p[1] > H + 10) { s.spot = null; continue; } st.push([s, p, s === sel.place ? -1 : d / (1 + s.routes.length * (D > 4000 ? .5 : .06)) * (s.spot ? .8 : 1)]);
   }
   st.sort((a, b) => a[2] - b[2]); let n = 0;
   for (const [s, p] of st) {
-    if (n >= max) { s.spot = null; continue; } s.tw ||= g.measureText(s.name).width; const show = s.show || s.routes, bw = show.length * 15, bad = warned.has(s.key), w = Math.max(s.tw + (bad ? 20 : 0), bw) + 10, h = 36; let best = null;
+    if (n >= max) { s.spot = null; continue; } s.tw ||= g.measureText(s.name).width; const tr = route?.places.get(s), word = tr?.word || '', show = tr ? tr.lines : s.show || s.routes, ww = word ? word.length * 7 + 8 : 0, bw = show.length * 15 + ww, bad = warned.has(s.key), w = Math.max(s.tw + (bad ? 20 : 0), bw) + 10, h = 36; let best = null;
     for (let ring = 0; ring < 2; ring++) for (let i = 0; i < SPOTS.length; i++) {
       const [ax, ay] = SPOTS[i], gap = ring * 34 + (dots ? 7 : 22), x = p[0] + ax * (w / 2 + gap) - w / 2, y = p[1] + ay * (h / 2 + gap) - h / 2; if (x < 4 || x + w > W - 4 || y + h > H - 4 || taken.some(b => over(b, x - pad, y - pad, w + pad * 2, h + pad * 2))) continue;
       let c = i * .1 + ring * .9; for (const b of trains) if (over(b, x, y, w, h)) c += 1.5; const id = ring * 8 + i; if (s.spot?.id === id) c -= 1; if (!best || c < best.c) best = { c, id, x: x - p[0], y: y - p[1] };
@@ -183,7 +194,7 @@ function drawLabels(tnow, dt) {
     taken.push([p[0] + s.spot.x, p[1] + s.spot.y, p[0] + s.spot.x + w, p[1] + s.spot.y + h], [p[0] + best.x, p[1] + best.y, p[0] + best.x + w, p[1] + best.y + h]);
     const x = p[0] + s.spot.x, y = p[1] + s.spot.y, cx = x + w / 2, ex = clamp(p[0], x, x + w), ey = clamp(p[1], y, y + h);
     if (Math.hypot(ex - p[0], ey - p[1]) > 9) { g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(ex, ey); g.lineWidth = 1.5; g.strokeStyle = N ? 'rgba(232,236,243,.6)' : 'rgba(20,22,26,.5)'; g.stroke(); } g.beginPath(); g.arc(p[0], p[1], dots ? 2.5 : 3.5, 0, 7); g.fillStyle = N ? '#f1f3f7' : '#16181b'; g.fill();
-    const tx = cx + (bad ? 10 : 0); g.textAlign = 'center'; g.lineWidth = 4.5; g.strokeStyle = N ? 'rgba(14,18,26,.92)' : 'rgba(255,255,255,.88)'; g.strokeText(s.name, tx, y + 10); g.fillStyle = N ? '#f1f3f7' : '#16181b'; g.fillText(s.name, tx, y + 10); if (bad) triangle(cx - s.tw / 2 - 3, y + 9); show.forEach((r, i) => stamp(r, cx - bw / 2 + 7.5 + i * 15, y + 27, 13, 0)); hits.push({ x0: x - 3, y0: y - 4, x1: x + w + 3, y1: y + h + 2, place: s });
+    const tx = cx + (bad ? 10 : 0); g.textAlign = 'center'; g.lineWidth = 4.5; g.strokeStyle = N ? 'rgba(14,18,26,.92)' : 'rgba(255,255,255,.88)'; g.strokeText(s.name, tx, y + 10); g.fillStyle = N ? '#f1f3f7' : '#16181b'; g.fillText(s.name, tx, y + 10); if (bad) triangle(cx - s.tw / 2 - 3, y + 9); if (word) { g.font = `700 12px ${FONT}`; g.textAlign = 'left'; g.strokeText(word, cx - bw / 2, y + 27); g.fillText(word, cx - bw / 2, y + 27); g.font = `600 13px ${FONT}`; g.textAlign = 'center'; } show.forEach((r, i) => stamp(r, cx - bw / 2 + ww + 7.5 + i * 15, y + 27, 13, 0)); hits.push({ x0: x - 3, y0: y - 4, x1: x + w + 3, y1: y + h + 2, place: s });
   }
   if (D > 5500 && !sel.cab) for (const [t, x, z] of AREAS) { const p = proj(x, 0, z); g.font = `600 14px ${FONT}`; const w = g.measureText(t).width; if (!p || p[0] - w / 2 < 6 || p[0] + w / 2 > W - 6 || p[1] < 74 || p[1] > H - 14 || taken.some(b => over(b, p[0] - w / 2 - 6, p[1] - 12, w + 12, 24)) || trains.some(b => over(b, p[0] - w / 2, p[1] - 10, w, 20))) continue; taken.push([p[0] - w / 2 - 6, p[1] - 12, p[0] + w / 2 + 6, p[1] + 12]); hits.push({ area: t, x0: p[0] - w / 2, x1: p[0] + w / 2, y0: p[1] - 9, y1: p[1] + 9 }); g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = N ? 'rgba(14,18,26,.8)' : 'rgba(255,255,255,.7)'; g.strokeText(t, p[0], p[1]); g.fillStyle = N ? '#a9b4c6' : '#5a5e64'; g.fillText(t, p[0], p[1]); }
   const pt = hov && list.find(q => q.t === hov); if (pt) tag(pt.t, [pt.p[0], pt.p[1] - up]);
@@ -251,15 +262,15 @@ function legend() { const rows = []; if (marked && !sel.cab) rows.push(['al', 'T
 
 /* ---------- panels ---------- */
 function deselect() { sel.train = sel.place = null; sel.follow = sel.ride = false; if (sel.cab) cab(false); }
-function pickTrain(t, o = {}) { const cabOn = sel.cab; sel.train = t; sel.place = null; sel.follow = true; sel.ride = o.ride ?? false; sel.all = false; if (cabOn) { sel.cabNew = true; return paintHud(); } if (sel.line && !shown(t)) sel.line = null; world.trace(sel.line && t.shape, color(t.route)); if (sel.ride) sel.rel = Math.PI - .6; flyTo({ dist: o.dist ?? Math.min(view.dist, 420), pitch: o.pitch ?? clamp(view.pitch, .35, .75) }, 1400); open(); }
+function pickTrain(t, o = {}) { trip.tuck(); const cabOn = sel.cab; sel.train = t; sel.place = null; sel.follow = true; sel.ride = o.ride ?? false; sel.all = false; if (cabOn) { sel.cabNew = true; return paintHud(); } if (sel.line && !shown(t)) sel.line = null; world.trace(sel.line && t.shape, color(t.route)); if (sel.ride) sel.rel = Math.PI - .6; flyTo({ dist: o.dist ?? Math.min(view.dist, 420), pitch: o.pitch ?? clamp(view.pitch, .35, .75) }, 1400); open(); }
 function ride() { sel.follow = true; sel.ride = !sel.ride; if (sel.ride) { sel.rel = Math.PI - .5; flyTo({ dist: 105, pitch: sel.train.h.y > 4 ? .44 : .62 }, 1600); } paintSheet(); }
 function cab(on) { if (on === !!sel.cab) return; sel.cab = on; sel.look = sel.tilt = 0; sel.cabNew = true; $('hud').hidden = !on; $('sheet').hidden = on || !(sel.train || sel.place || sel.line); $('tip').hidden = true; if (on) { closeFind(); for (const id of ['info', 'alerts']) $(id).hidden = true; sel.follow = true; $('hx').focus({ preventScroll: true }); paintHud(); } else { if (sel.train) { sel.ride = true; sel.rel = Math.PI - .5; view.dist = 40; view.pitch = .25; flyTo({ dist: 115, pitch: .46 }, 1300); } paintSheet(true); } }
 function paintHud() { const t = sel.train; if (!t || !sel.cab) return; const s = net.stations[t.p.stops[t.nx]].name; $('hb').replaceChildren(bullet(t.route)); $('hs').textContent = (t.moving ? 'Next: ' : 'At ') + s; $('hi').textContent = (t.moving ? far(t.gap) + (t.A ? ' · ' + (net.due(t, t.nx, clock()) ? 'Due' : mins(net.eta(t, t.nx, clock()) - clock())) : '') : t.nx === t.p.stops.length - 1 ? 'End of the line' : 'Stopped') + ' · to ' + t.p.head; $('mph').textContent = Math.round((t.spd || 0) * 2.237); }
-function wholeLine(r, shape) {
+function wholeLine(r, shape) { trip.tuck();
   sel.line = r; sel.follow = sel.ride = false; shape ||= net.shape((net.byRoute[r] || []).reduce((a, b) => b.stops.length > a.stops.length ? b : a).shape); world.trace(shape, color(r)); let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (let i = 0; i < shape.x.length; i++) { a = Math.min(a, shape.x[i]); b = Math.max(b, shape.x[i]); c = Math.min(c, shape.z[i]); d = Math.max(d, shape.z[i]); }
   flyTo({ x: (a + b) / 2, z: (c + d) / 2, dist: Math.max(4000, Math.hypot(b - a, d - c) * (W < 720 ? 1.9 : 1.45)), pitch: 1.0, yaw: view.yaw }, 1900); open();
 }
-function pickPlace(p, dist = 900) { if (sel.cab) cab(false); sel.place = p; sel.train = null; sel.follow = sel.ride = false; $('tip').hidden = true; if (sel.line && !p.routes.includes(sel.line)) { sel.line = null; world.trace(null); } flyTo({ x: p.x, z: p.z, dist, pitch: .62 }, 1700); open(); }
+function pickPlace(p, dist = 900) { trip.tuck(); if (sel.cab) cab(false); sel.place = p; sel.train = null; sel.follow = sel.ride = false; $('tip').hidden = true; if (sel.line && !p.routes.includes(sel.line)) { sel.line = null; world.trace(null); } flyTo({ x: p.x, z: p.z, dist, pitch: .62 }, 1700); open(); }
 function back() { if (sel.line && (sel.train || sel.place)) { if (sel.train && sel.fromLine) { deselect(); wholeLine(sel.line); sel.fromLine = false; return; } sel.line = null; world.trace(null); paintSheet(true); return; } deselect(); sel.line = null; world.trace(null); $('sheet').hidden = true; }
 function open() { $('sheet').hidden = false; paintSheet(true); }
 const at = t => { const { secs } = nyc(t), h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60; return (h % 12 || 12) + ':' + String(m).padStart(2, '0'); };
@@ -280,7 +291,7 @@ function paintSheet(fresh) {
     if (replay?.src === 'recorded') { $('board').replaceChildren(el('li', 'none', 'Recordings hold train positions, not arrival times.')); return; }
     const rows = byWay(p, tn).flatMap(([way, list]) => {
       const groups = new Map(); for (const a of list) { const k = a.route + '|' + a.head, g = groups.get(k) || groups.set(k, []).get(k); if (g.length < 3) g.push(a); }
-      return [el('li', 'way', way), ...[...groups.values()].map(g => { const li = el('li'), b = el('button'); b.append(bullet(g[0].route), el('span', 'to', g[0].head), el('span', 'at', g.map(a => when(a, tn).replace(' min', '')).join(', ') + (g.every(a => a.at - tn < 30) ? '' : ' min'))); b.onclick = () => { const q = g.map(a => net.trains.get(a.id)).find(Boolean); q ? pickTrain(q) : wholeLine(base(g[0].route)); }; li.append(b); return li; })];
+      return [el('li', 'way', way), ...[...groups.values()].map(g => { const li = el('li'), b = el('button'); b.append(bullet(g[0].route), el('span', 'to', g[0].head), el('span', 'at', g.map(a => when(a, tn).replace(' min', '')).join(', ') + (g.every(a => a.here || a.due) ? '' : ' min'))); b.onclick = () => { const q = g.map(a => net.trains.get(a.id)).find(Boolean); q ? pickTrain(q) : wholeLine(base(g[0].route)); }; li.append(b); return li; })];
     });
     const f = document.activeElement?.closest?.('#board'); if (!f || fresh) $('board').replaceChildren(...(rows.length ? rows : [el('li', 'none', 'No trains due in the next 45 minutes.')]));
   } else if (sel.line) {
@@ -301,12 +312,20 @@ function paintHealth(r, tn, fresh) {
 }
 /* find */
 const closeFind = () => { $('find').hidden = true; $('open').setAttribute('aria-expanded', 'false'); };
-const toggle = id => { const h = $(id).hidden; closeFind(); for (const x of ['info', 'alerts']) $(x).hidden = true; $(id).hidden = !h; };
-function openFind() { const f = $('find'); if (!f.hidden) return closeFind(); if (sel.cab) cab(false); f.hidden = false; $('loc').hidden = true; $('open').setAttribute('aria-expanded', 'true'); $('info').hidden = $('alerts').hidden = true; if (matchMedia('(hover:hover)').matches) $('q').focus(); results(); }
+const toggle = id => { const h = $(id).hidden; closeFind(); if (W < 900) trip.tuck(); for (const x of ['info', 'alerts']) $(x).hidden = true; $(id).hidden = !h; };
+function openFind() { const f = $('find'); if (!f.hidden) return closeFind(); trip.tuck(); if (sel.cab) cab(false); f.hidden = false; $('loc').hidden = true; $('open').setAttribute('aria-expanded', 'true'); $('info').hidden = $('alerts').hidden = true; if (matchMedia('(hover:hover)').matches) $('q').focus(); results(); }
+function search(raw) {
+  const q = raw.trim().toLowerCase().replace(/\bstreet\b/g, 'st').replace(/\bavenue\b/g, 'av').replace(/(\d+)(st|nd|rd|th)\b/g, '$1'), words = q.split(/[\s-]+/).filter(Boolean);
+  return words.length ? net.places.filter(p => { const n = (p.name + ' ' + p.members.map(m => m.name).join(' ')).toLowerCase(); return words.every(w => n.includes(w)); }).sort((a, b) => b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q) || b.routes.length - a.routes.length) : [...net.places].sort((a, b) => b.routes.length - a.routes.length);
+}
+const lineRow = p => { const s = el('span', 'bs'), v = net.serving(p, clock()); s.append(...(v.now.length ? v.now : p.routes).map(q => { const e = bullet(q); if (!v.now.length) e.classList.add('off'); return e; })); return s; };
 function results() {
-  const q = $('q').value.trim().toLowerCase().replace(/\bstreet\b/g, 'st').replace(/\bavenue\b/g, 'av').replace(/(\d+)(st|nd|rd|th)\b/g, '$1'), words = q.split(/[\s-]+/).filter(Boolean);
-  const m = words.length ? net.places.filter(p => { const n = p.name.toLowerCase(); return words.every(w => n.includes(w)); }).sort((a, b) => b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q) || b.routes.length - a.routes.length) : [...net.places].sort((a, b) => b.routes.length - a.routes.length);
-  $('res').replaceChildren(...(m.length ? m.slice(0, 40).map(p => { const li = el('li'), b = el('button'), s = el('span', 'bs'), v = net.serving(p, clock()); s.append(...(v.now.length ? v.now : p.routes).map(q => { const e = bullet(q); if (!v.now.length) e.classList.add('off'); return e; })); const n = el('span', 'to'); n.append(nameOf(p)); b.append(n, s); b.onclick = () => { closeFind(); pickPlace(p); }; li.append(b); return li; }) : [el('li', 'none', 'No station with that name.')]));
+  const m = search($('q').value);
+  $('res').replaceChildren(...(m.length ? m.slice(0, 40).map(p => { const li = el('li'), b = el('button'), s = lineRow(p); const n = el('span', 'to'); n.append(nameOf(p)); b.append(n, s); b.onclick = () => { closeFind(); pickPlace(p); }; li.append(b); return li; }) : [el('li', 'none', 'No station with that name.')]));
+}
+// the station closest to this device
+function locate(ok, no) {
+  if (!navigator.geolocation) return no('This browser can’t share your location.'); navigator.geolocation.getCurrentPosition(g => { const [a, b, kx, ky] = net.origin, x = (g.coords.longitude - b) * kx, z = -(g.coords.latitude - a) * ky, p = net.places.reduce((m, s) => Math.hypot(s.x - x, s.z - z) < Math.hypot(m.x - x, m.z - z) ? s : m); Math.hypot(p.x - x, p.z - z) > 40000 ? no('You seem to be outside New York.') : ok(p); }, e => no(e.code === 1 ? 'Your browser is blocking location for this site.' : 'Your location couldn’t be found.'), { timeout: 9000 });
 }
 function nearMe() {
   const done = () => { $('near').textContent = 'Near me'; $('near').disabled = false; }; $('near').textContent = 'Locating…'; $('near').disabled = true; $('loc').hidden = true;
@@ -323,14 +342,14 @@ let lit = '', nightNow = 0; const dark = () => nightNow > .45 || veil > .5;
 function lighting(t, dt) {
   const inside = sel.cab && sel.train?.h.raw < -4; // the driver's view goes properly underground
   if (sel.cab) { dig = 1; veil = clamp(veil + (inside ? 1 : -1) * dt * 5, 0, 1); } else { dig += clamp(digTo - dig, -dt * 1.6, dt * 1.6); if (still) dig = digTo; veil = dig; }
-  if (sel.cab) world.tunnels(); if (world.tubes) world.tubes.visible = sel.cab && sel.train?.h.raw < -1.5; const h = dig * dig * (3 - 2 * dig), e = veil * veil * (3 - 2 * veil); world.dig(h, e); net.under = h; const k = Math.floor(t / 20) + '|' + e.toFixed(3) + sel.cab; if (k === lit) return; lit = k;
-  const l = light(t), u = 1 - e, c = world.tint({ day: l.day * u, dusk: l.dusk * u, night: l.night * u, under: e }); if (sel.cab && e > .5) { world.M.bed.color.multiplyScalar(.45); world.M.line.color.multiplyScalar(.4); } nightNow = l.night * u; night.value = Math.max(l.night, e * .8); scene.background.copy(c.sky); scene.fog.color.copy(c.sky); sun.color.copy(c.sun); sun.intensity = c.sunI * (l.power * u + e); sun.shadow.intensity = u; hemi.color.copy(c.hemiA); hemi.groundColor.copy(c.hemiB); hemi.intensity = c.hemiI; sunDir.fromArray(l.dir); glow.visible = night.value > .03; glow.material.opacity = night.value * .26;
+  if (sel.cab) world.tunnels(); if (world.tubes) world.tubes.visible = sel.cab && sel.train?.h.raw < -1.5; const h = dig * dig * (3 - 2 * dig), e = veil * veil * (3 - 2 * veil); world.dig(h, e); net.under = h; dim = clamp(dim + (route && !sel.cab ? 1 : -1) * dt * 3, 0, 1); const k = Math.floor(t / 20) + '|' + e.toFixed(3) + sel.cab + dim.toFixed(2); if (k === lit) return; lit = k;
+  const l = light(t), u = 1 - e, dk = 1 - .5 * dim, c = world.tint({ day: l.day * u, dusk: l.dusk * u, night: l.night * u, under: e }); if (sel.cab && e > .5) { world.M.bed.color.multiplyScalar(.45); world.M.line.color.multiplyScalar(.4); } nightNow = l.night * u; night.value = Math.max(l.night, e * .8); c.sky.multiplyScalar(1 - .35 * dim); scene.background.copy(c.sky); scene.fog.color.copy(c.sky); sun.color.copy(c.sun); sun.intensity = c.sunI * (l.power * u + e) * dk; sun.shadow.intensity = u; hemi.color.copy(c.hemiA); hemi.groundColor.copy(c.hemiB); hemi.intensity = c.hemiI * dk; sunDir.fromArray(l.dir); glow.visible = night.value > .03; glow.material.opacity = night.value * .26;
 }
 
 /* ---------- time machine ---------- */
 const SPEEDS = [1, 10, 60, 300];
 async function openTime() {
-  if (replay) return; tape ||= new Replay(net); await tape.index(); if (replay) return; if (sel.cab) cab(false); deselect(); if (!sel.line) $('sheet').hidden = true; liveTrains = net.trains; replay = tape; const n = nyc(now()), rec = !!tape.info; replay.use(rec ? 'recorded' : 'timetable', rec ? Math.max(tape.info.first, tape.info.last - 3600) : n.midnight + 16 * 3600, n.midnight); replay.playing = true; replay.speed = rec && tape.info.last - tape.info.first < 900 ? 10 : 60;
+  if (replay) return; tape ||= new Replay(net); await tape.index(); if (replay) return; if (sel.cab) cab(false); trip.end(); deselect(); if (!sel.line) $('sheet').hidden = true; liveTrains = net.trains; replay = tape; const n = nyc(now()), rec = !!tape.info; replay.use(rec ? 'recorded' : 'timetable', rec ? Math.max(tape.info.first, tape.info.last - 3600) : n.midnight + 16 * 3600, n.midnight); replay.playing = true; replay.speed = rec && tape.info.last - tape.info.first < 900 ? 10 : 60;
   if (hosted) useAlerts(); $('time').hidden = false; $('tm').setAttribute('aria-pressed', 'true'); paintTime(true); paintSheet(true);
 }
 function closeTime() { if (!replay) return; replay.playing = false; replay = null; deselect(); net.trains = new Map(); if (waitingFeed) net.feed = waitingFeed; net.reset(now()); if (waitingFeed) net.liveAt = waitingFeed.at; waitingFeed = null; lastRef = 0; if (hosted) useAlerts(); $('time').hidden = true; $('tm').setAttribute('aria-pressed', 'false'); if (sel.line) paintSheet(true); else $('sheet').hidden = true; lastUi = 0; }
@@ -374,7 +393,7 @@ function step(ts, dt, fixed, budget = 2) {
   if (sel.train && !net.trains.has(sel.train.id)) { deselect(); if (!sel.line) $('sheet').hidden = true; else paintSheet(true); }
   lighting(tn, dt); moveCam(ts, dt); world.update(view.x, view.z, -Math.cos(view.yaw), -Math.sin(view.yaw), sel.cab ? 560 : view.dist, budget); drawCars(); renderer.render(scene, cam); drawLabels(tn, dt); $('ndl').style.transform = `rotate(${-(view.yaw * 180 / Math.PI + 90) + 180}deg)`;
   if (ts - lastHud > 200) { lastHud = ts; if (sel.cab) paintHud(); if (replay) paintTime(); if (sel.train && sel.train.p.stops[sel.train.nx] !== sel.shownNx) { sel.shownNx = sel.train.p.stops[sel.train.nx]; paintSheet(); } }
-  if (ts - lastUi > (replay ? 400 : 1000) || !lastUi) { lastUi = ts; $('clock').firstChild.textContent = at(tn); $('ap').textContent = nyc(tn).secs < 43200 ? 'AM' : 'PM'; const age = Math.round(tn - net.liveAt), L = !!net.liveTrips, old = !replay && hosted && (!L || age > 90); $('stale').hidden = !old || sel.cab; if (old) $('stale').textContent = L ? 'Live data is ' + Math.round(age / 60) + (age < 90 * 1.34 ? ' minute' : ' minutes') + ' old. Trains may not be where they’re drawn.' : 'Live data is missing. Showing where the timetable says trains should be.'; $('st').className = replay ? 'past' : L ? age > 90 ? 'late' : 'live' : hosted ? 'late' : ''; $('stt').textContent = replay ? replay.src === 'recorded' ? loading() ? 'Loading replay' : 'Replay' : 'Timetable replay' : L ? 'Live · ' + (age < 120 ? age + ' s' : Math.round(age / 60) + ' min') + ' ago' : hosted ? 'No live data' : 'Timetable'; { const k = Math.floor(tn / 3600); if (k !== shownHour) { shownHour = k; for (const p of net.places) p.show = net.serving(p, tn).now; } } $('cnt').textContent = loading() ? '' : net.trains.size + ' trains'; legend(); paintSheet(); } if (hovPlace && ts - lastTip > 250) { lastTip = ts; const h = mouse && hit(mouse[0], mouse[1]); if (h?.place === hovPlace) paintTip(); else { hovPlace = null; $('tip').hidden = true; } }
+  if (ts - lastUi > (replay ? 400 : 1000) || !lastUi) { lastUi = ts; $('clock').firstChild.textContent = at(tn); $('ap').textContent = nyc(tn).secs < 43200 ? 'AM' : 'PM'; const age = Math.round(tn - net.liveAt), L = !!net.liveTrips, old = !replay && hosted && (!L || age > 90); $('stale').hidden = !old || sel.cab; if (old) $('stale').textContent = L ? 'Live data is ' + Math.round(age / 60) + (age < 90 * 1.34 ? ' minute' : ' minutes') + ' old. Trains may not be where they’re drawn.' : 'Live data is missing. Showing where the timetable says trains should be.'; $('st').className = replay ? 'past' : L ? age > 90 ? 'late' : 'live' : hosted ? 'late' : ''; $('stt').textContent = replay ? replay.src === 'recorded' ? loading() ? 'Loading replay' : 'Replay' : 'Timetable replay' : L ? W < 560 ? 'Live' : 'Live · ' + (age < 120 ? age + ' s' : Math.round(age / 60) + ' min') + ' ago' : hosted ? 'No live data' : 'Timetable'; { const k = Math.floor(tn / 3600); if (k !== shownHour) { shownHour = k; for (const p of net.places) p.show = net.serving(p, tn).now; } } $('cnt').textContent = loading() ? '' : net.trains.size + ' trains'; legend(); paintSheet(); if (!replay) trip.tick(ts); } if (hovPlace && ts - lastTip > 250) { lastTip = ts; const h = mouse && hit(mouse[0], mouse[1]); if (h?.place === hovPlace) paintTip(); else { hovPlace = null; $('tip').hidden = true; } }
 }
 async function load(name) {
   const r = await fetch('data/' + name + '.json'); if (!r.ok) throw Error(name); const rd = r.body.getReader(), parts = []; for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); load.n = (load.n || 0) + value.length; $('msg').textContent = 'Loading the network, ' + (load.n / 1e6).toFixed(1) + ' MB'; } return JSON.parse(await new Blob(parts).text());
@@ -385,11 +404,12 @@ async function load(name) {
     renderer = new T.WebGLRenderer({ canvas: $('gl'), antialias: true, powerPreference: 'high-performance' }); renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFShadowMap;
     scene = new T.Scene(); scene.background = new T.Color(); scene.fog = new T.Fog(0, 1, 2); cam = new T.PerspectiveCamera(38, 1, 1, 1e5); sun = new T.DirectionalLight(); sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0004; hemi = new T.HemisphereLight(); scene.add(sun, sun.target, hemi);
     O.g = $('ov').getContext('2d'); world = new World(scene, city); world.platforms(net, consist); world.covers(net); makeCars(); size(); addEventListener('resize', size); controls($('gl')); shortcuts();
-    const on = (id, f) => $(id).onclick = f; on('open', openFind); $('q').oninput = results; $('q').onkeydown = e => { if (e.key === 'Enter') $('res').querySelector('button')?.click(); }; on('near', nearMe); on('back', back); on('ride', ride); on('cab', () => cab(true)); on('hx', () => cab(false)); on('more', () => { sel.all = !sel.all; paintSheet(true); }); on('follow', () => { sel.follow = true; flyTo({}, 900); paintSheet(); });
+    trip = new TripUI({ net, sel, $, el, bullet, color, clock, at, search, locate, highlight, toast, pickTrain, pickPlace, lines: lineRow, hosted: () => hosted, replaying: () => !!replay, live: closeTime, saved: () => [], clear: () => { closeFind(); if (sel.cab) cab(false); for (const id of ['info', 'alerts']) $(id).hidden = true; deselect(); $('sheet').hidden = true; if (sel.line) { sel.line = null; world.trace(null); } } });
+    const on = (id, f) => $(id).onclick = f; on('open', openFind); on('tripb', () => trip.shown ? trip.close() : trip.open()); $('q').oninput = results; $('q').onkeydown = e => { if (e.key === 'Enter') $('res').querySelector('button')?.click(); }; on('near', nearMe); on('back', back); on('ride', ride); on('cab', () => cab(true)); on('hx', () => cab(false)); on('more', () => { sel.all = !sel.all; paintSheet(true); }); on('follow', () => { sel.follow = true; flyTo({}, 900); paintSheet(); });
     on('line', () => { const t = sel.train; if (sel.line) { sel.line = null; world.trace(null); pickTrain(t); } else { sel.fromLine = true; wholeLine(base(t.route), t.shape); } }); on('north', () => { if (sel.ride) { sel.ride = false; paintSheet(); } flyTo({ yaw: Math.PI / 2 }, 700); });
     on('city', () => { closeFind(); if (sel.cab) cab(false); deselect(); sel.line = null; world.trace(null); $('sheet').hidden = true; flyTo({ x: -2600, z: -1500, dist: W < 720 ? 15000 : 11000, pitch: .78, yaw: Math.PI / 2 + .5 }, 2000); }); on('inf', () => toggle('info')); on('bell', () => toggle('alerts')); on('ix', () => $('info').hidden = true); on('ax', () => $('alerts').hidden = true);
     on('dig', () => setDig(!digTo)); on('tm', () => replay ? closeTime() : openTime()); on('tx', closeTime); on('play', playPause); on('sp', () => { replay.speed = SPEEDS[(SPEEDS.indexOf(replay.speed) + 1) % SPEEDS.length]; paintTime(); }); on('rec', () => source('recorded')); on('sch', () => source('timetable')); $('ts').oninput = () => { replay.t = +$('ts').value; replay.moved = true; paintTime(); };
     $('lines').replaceChildren(...lineOrder.filter(r => net.byRoute[r]).map(r => { const b = el('button', SHUTTLE[r] ? 'wide' : ''); b.append(bullet(r)); if (SHUTTLE[r]) b.append(SHUTTLE[r]); b.dataset.r = r; b.title = lineName(r); b.setAttribute('aria-label', lineName(r)); b.onclick = () => { closeFind(); deselect(); wholeLine(r); }; return b; }));
-    document.fonts?.ready.then(() => { sprites.clear(); for (const p of net.places) p.tw = 0; }); window.APP = { T, U, cam, scene, hits, get veil() { return veil; }, net, world, view, sel, step, size, pickTrain, pickPlace, wholeLine, flyTo, cab, setDig, openTime, closeTime, get replay() { return replay; }, set fakeAlerts(a) { alerts = a; hosted = true; useAlerts(); }, alertTrack, paintAlerts, paintSheet, paintHud, bullet, renderer }; lastRef = lastUi = 0; await poll(); requestAnimationFrame(frame); $('load').remove(); $('app').hidden = false;
+    document.fonts?.ready.then(() => { sprites.clear(); for (const p of net.places) p.tw = 0; }); window.APP = { T, get trip() { return trip; }, highlight, U, cam, scene, hits, get veil() { return veil; }, net, world, view, sel, step, size, pickTrain, pickPlace, wholeLine, flyTo, cab, setDig, openTime, closeTime, get replay() { return replay; }, set fakeAlerts(a) { alerts = a; hosted = true; useAlerts(); }, alertTrack, paintAlerts, paintSheet, paintHud, bullet, renderer }; lastRef = lastUi = 0; await poll(); requestAnimationFrame(frame); $('load').remove(); $('app').hidden = false;
   } catch (e) { console.error(e); $('msg').textContent = /webgl|context/i.test(e.message) ? 'This browser can’t draw 3D graphics. Turn on hardware acceleration, or try another browser.' : 'The map didn’t load. Reload the page to try again.'; }
 })();
