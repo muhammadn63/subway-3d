@@ -16,17 +16,17 @@ export class Replay {
     if (this.src === 'recorded') { const h = Math.floor(this.t / 3600); this.load(h); if (this.t % 3600 > 1800) this.load(h + 1); else if (this.t % 3600 < 90) this.load(h - 1); this.recorded(); } else this.net.refresh(this.t, true);
     return this.t;
   }
+  // one saved moment as key -> [track, line, distance, next stop, stops]; the first recordings stored timetable patterns instead of tracks
+  read(r) { if (r.seen) return r.seen; const m = new Map(), N = this.net, L = Object.keys(N.routes); if (r[1] === -2) for (let i = 2; i < r.length; i += 5) m.set(r[i], [r[i + 1], L[r[i + 2]], r[i + 3], r[i + 4]]); else for (let i = 1; i < r.length; i += 3) { const p = N.patterns[r[i + 1]]; if (p) m.set(r[i], [p.shape, p.route, r[i + 2], null, p]); } Object.defineProperty(r, "seen", { value: m, enumerable: false }); return m; }
   recorded() {
     const S = this.snaps, N = this.net; let a = 0, b = S.length; while (a < b) { const m = (a + b) >> 1; S[m][0] <= this.t ? a = m + 1 : b = m; }
     const A = S[a - 1], B = S[a]; this.gap = !A || this.t - A[0] > 95 && (!B || B[0] - A[0] > 95);
-    if (this.gap) { N.trains.clear(); if (this.playing && B && B[0] > this.t) this.t = B[0]; return; } // nothing was recorded here: skip ahead
-    if (this.A !== A) { this.A = A; this.nextOf = new Map(); if (B && B[0] - A[0] < 95) for (let i = 1; i < B.length; i += 3) this.nextOf.set(B[i], [B[i + 1], B[i + 2]]); this.span = B ? B[0] - A[0] : 30; }
-    const u = Math.min(1, (this.t - A[0]) / this.span), seen = new Set();
-    for (let i = 1; i < A.length; i += 3) {
-      const id = 'rec' + A[i], p = N.patterns[A[i + 1]], nx = this.nextOf.get(A[i]); if (!p) continue; seen.add(id); let t = N.trains.get(id);
-      if (!t || t.p !== p) { t = N.make(id, p, null, 0); t.rec = true; N.trains.set(id, t); }
-      const s0 = A[i + 2], s1 = nx && nx[0] === A[i + 1] && nx[1] >= s0 && nx[1] - s0 < 3000 ? nx[1] : s0, half = t.L / 2; t.s = s0 + (s1 - s0) * u; let j = 0; while (j < p.d.length - 1 && p.d[j] + half < t.s - 6) j++;
-      t.nx = j; t.gap = Math.max(0, p.d[j] + half - t.s); t.moving = s1 - s0 > 4 || t.gap > 8;
+    if (this.gap) { if (!this.loading) N.trains.clear(); if (this.playing && B && B[0] > this.t) this.t = B[0]; return; } // nothing was recorded here: skip ahead
+    const near = B && B[0] - A[0] < 95, u = Math.min(1, (this.t - A[0]) / (B ? B[0] - A[0] : 30)), P = this.read(A), Q = near ? this.read(B) : new Map(), seen = new Set();
+    for (const [k, [shape, route, s0, next, pat]] of P) {
+      const id = 'rec' + k, q = Q.get(k); seen.add(id); let t = N.trains.get(id); if (!t || t.p.shape !== shape || t.route !== route) { const usual = pat || (N.byRoute[route] || []).filter(p => p.shape === shape).reduce((m, p) => !m || p.stops.length > m.stops.length ? p : m, null) || { stops: [...N.on[shape].keys()], d: [...N.on[shape].values()], head: '' }; t = N.make(id, { route, shape, head: usual.head, stops: usual.stops, d: usual.d }, null, null); t.rec = true; N.trains.set(id, t); }
+      const s1 = q && q[0] === shape && q[2] >= s0 && q[2] - s0 < 3000 ? q[2] : s0, half = t.L / 2, was = t.s; t.s = s0 + (s1 - s0) * u; t.v = (s1 - s0) / (B ? B[0] - A[0] : 30); let j = next === null || next === undefined ? -1 : t.p.stops.indexOf(next); while (j >= 0 && j < t.p.d.length - 1 && t.p.d[j] + half < t.s - 6) j++; if (j < 0) { j = 0; while (j < t.p.d.length - 1 && t.p.d[j] + half < t.s - 6) j++; }
+      t.nx = j; t.gap = Math.max(0, t.p.d[j] + half - t.s); t.here = s1 - s0 < 4 && t.gap < 8; t.moving = !t.here;
     }
     for (const k of N.trains.keys()) if (!seen.has(k)) N.trains.delete(k);
   }

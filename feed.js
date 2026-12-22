@@ -12,7 +12,7 @@ export function parse(buf) {
   for (const e of msg.entity) {
     const u = e.tripUpdate; if (!u?.trip?.tripId) continue;
     const v = vehicles.get(u.trip.tripId);
-    const stops = u.stopTimeUpdate.map(s => [s.stopId, num(s.departure?.time) || num(s.arrival?.time)]).filter(s => s[0] && s[1]);
+    const stops = u.stopTimeUpdate.map(s => [s.stopId, num(s.departure?.time) || num(s.arrival?.time), num(s.arrival?.time) || num(s.departure?.time)]).filter(s => s[0] && s[1]);
     if (!stops.length) continue;
     const r = u.trip.routeId;
     const o = /^(-?\d{6})_/.exec(u.trip.tripId); // the trip id opens with its departure time, in hundredths of a minute after midnight

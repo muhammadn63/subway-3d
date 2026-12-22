@@ -9,18 +9,17 @@ import { live } from './feed.js';
 import { Net } from './public/js/net.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), DIR = process.env.HISTORY_DIR || path.join(HERE, 'history'), KEEP = 48, EVERY = 30;
-const net = new Net(JSON.parse(readFileSync(path.join(HERE, 'public/data/net.json')))), keys = new Map();
+const net = new Net(JSON.parse(readFileSync(path.join(HERE, 'public/data/net.json')))), keys = new Map(), lines = Object.keys(net.routes);
 let nextKey = Math.floor(Date.now() / 1000) % 100000 * 10, last = 0, clock = 0; // short train numbers that don't repeat after a restart
 
 export async function record() {
   const d = await live(), now = Date.now() / 1000; if (d.at <= last) return; last = d.at;
-  if (now - clock > 90) for (const t of net.trains.values()) t.s = null; // the computer was asleep
-  net.setLive(d);
-  for (let t = Math.max(clock, now - 60); t < now; t += .5) for (const k of net.trains.values()) net.place(k, t, .5);
-  clock = now; const row = [Math.round(now)];
-  for (const t of net.trains.values()) { if (t.s === null) continue; if (!keys.has(t.id)) keys.set(t.id, nextKey++); row.push(keys.get(t.id), t.p.i, Math.round(t.s)); }
+  if (now - clock > 90) net.trains.clear(); // the computer was asleep
+  net.setLive(d); for (let t = Math.max(clock, now - 60); t < now; t++) net.step(t, 1);
+  clock = now; const row = [Math.round(now), -2]; // -2 marks the format: key, track, line, distance, next stop
+  for (const t of net.trains.values()) { if (!keys.has(t.id)) keys.set(t.id, nextKey++); row.push(keys.get(t.id), t.p.shape, lines.indexOf(t.route), Math.round(t.s), t.p.stops[t.nx]); }
   for (const k of keys.keys()) if (!net.trains.has(k)) keys.delete(k);
-  if (row.length > 1) await appendFile(path.join(DIR, Math.floor(now / 3600) + '.jsonl'), JSON.stringify(row) + '\n');
+  if (row.length > 2) await appendFile(path.join(DIR, Math.floor(now / 3600) + '.jsonl'), JSON.stringify(row) + '\n');
 }
 const hours = async () => (await readdir(DIR)).map(f => +(/^(\d+)\.jsonl$/.exec(f) || [])[1]).filter(Boolean).sort((a, b) => a - b);
 async function tidy() { const old = Math.floor(Date.now() / 3600000) - KEEP; for (const h of await hours()) if (h < old) await unlink(path.join(DIR, h + '.jsonl')); }
