@@ -10,7 +10,7 @@ export const LOOK = {
 };
 const PAL = {}; for (const k in LOOK) { PAL[k] = {}; for (const n in LOOK[k]) if (!/I$|night/.test(n)) PAL[k][n] = new T.Color(LOOK[k][n]); }
 export const widen = d => Math.min(5, Math.max(1, d / 900)); // tracks and trains swell with distance so they stay visible
-export const U = { night: { value: 0 }, under: { value: 0 }, veil: { value: 0 }, wall: { value: new T.Color() }, roof: { value: new T.Color() }, eye: { value: new T.Vector3() }, aim: { value: new T.Vector4() } }; // aim.w = how wide a sightline to keep clear
+export const U = { night: { value: 0 }, under: { value: 0 }, veil: { value: 0 }, wall: { value: new T.Color() }, roof: { value: new T.Color() }, sky: { value: new T.Color() }, eye: { value: new T.Vector3() }, aim: { value: new T.Vector4() } }; // aim.w = how wide a sightline to keep clear
 const ground = (order) => m => { m.renderOrder = order - 20; m.receiveShadow = true; m.frustumCulled = false; m.matrixAutoUpdate = false; return m; };
 
 const LEVEL = `uniform float uUnder; float lv(float y){ return y<0.?mix(min(0.,y+14.),y*${DEEP.toFixed(2)},uUnder):y; }`; // same rule as level() in net.js
@@ -33,14 +33,14 @@ function ribbon(tracks) {
 }
 const slice = (t, a, b) => ({ x: t.x.slice(a, b), y: t.y.slice(a, b), z: t.z.slice(a, b), w: t.w.slice(a, b) });
 
-function ribbonMat(o, { grow = '1.', extra = 0, rails = false, edge = false, drop = 0 } = {}) {
+function ribbonMat(o, { grow = '1.', extra = 0, rails = false, edge = false, drop = 0, rim = 0 } = {}) {
   const m = new T.MeshLambertMaterial({ side: T.DoubleSide, ...o });
   m.onBeforeCompile = s => {
     s.uniforms.uUnder = U.under; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + LEVEL + '\nvarying float vD; attribute vec3 off; attribute vec2 lat; varying vec3 vR; varying float vG;')
       .replace('#include <begin_vertex>', `vec3 transformed=position; vD=position.y; transformed.y=lv(position.y)-float(${drop}); float gd=distance(cameraPosition,transformed); float gf=${grow}; float hw=off.z*gf+float(${extra})*max(1.,gd/450.); transformed.xz+=off.xy*hw; vR=vec3(lat.x*off.z,lat.y,off.z); vG=gf;`);
     s.uniforms.uVeil = U.veil; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vR; varying float vG; varying float vD; uniform float uVeil; uniform float uUnder;')
       .replace('#include <color_fragment>', `#include <color_fragment>
-      if(vD<-5.&&uUnder>.5&&uVeil<.5) discard; // tunnels stay out of sight from a driver's seat above ground
+      if(vD<-5.&&uUnder>.5&&uVeil<.5) discard; ${rim ? `if(abs(vR.x)<vR.z-float(${rim})) discard;` : ''} // tunnels stay out of sight from a driver's seat above ground
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.07,.15,.42),uVeil*.62*clamp((-vD-14.)/9.,0.,1.));
       ${rails ? `{ float px=fwidth(vR.x), a=abs(vR.x); float ln=vR.z>6.?min(abs(a-2.2),abs(a-6.2)):abs(a-2.2);
         float near=1.-smoothstep(.05,.3,px);
@@ -49,7 +49,7 @@ function ribbonMat(o, { grow = '1.', extra = 0, rails = false, edge = false, dro
         ${edge ? 'diffuseColor.rgb=mix(diffuseColor.rgb,EDGE,smoothstep(vR.z-.3-px*1.6,vR.z-.25-px*.6,a));' : ''} }` : ''}`.replace('EDGE', 'uEdge'));
     if (edge) { s.uniforms.uEdge = m.userData.edge; s.fragmentShader = 'uniform vec3 uEdge;\n' + s.fragmentShader; }
   };
-  m.customProgramCacheKey = () => 'r' + grow + extra + rails + edge + drop; m.userData.edge = { value: new T.Color(1, 1, 1) }; return m;
+  m.customProgramCacheKey = () => 'r' + grow + extra + rails + edge + drop + rim; m.userData.edge = { value: new T.Color(1, 1, 1) }; return m;
 }
 const GROW = 'clamp(gd/900.,1.,5.)';
 
@@ -62,8 +62,8 @@ const rnd = s => () => (s = Math.imul(s ^ s >>> 15, 1 | s), s ^= s + Math.imul(s
 
 export class World {
   constructor(scene, city) {
-    this.scene = scene; const fl = c => new T.MeshLambertMaterial({ color: c, depthTest: false, depthWrite: false });
-    const M = this.M = { water: fl(0), land: fl(0), near: fl(0), park: fl(0) };
+    this.scene = scene; const fl = (c, a = 23000, b = 34000, pale = 0) => { const m = new T.MeshLambertMaterial({ color: c, depthTest: false, depthWrite: false }); m.onBeforeCompile = s => { s.uniforms.uSky = U.sky; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vG;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vG=position.xz;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vG; uniform vec3 uSky;').replace('#include <opaque_fragment>', `outgoingLight=mix(outgoingLight,uSky,max(float(${pale}),smoothstep(float(${a}),float(${b}),length(vG*vec2(1.,.95)-vec2(-1500.,1500.)))));\n#include <opaque_fragment>`); }; m.customProgramCacheKey = () => 'flat' + a + pale; return m; }; // the map melts into the haze before its data runs out
+    const M = this.M = { water: fl(0, 17000, 27000), land: fl(0), near: fl(0, 11000, 19000, .35), park: fl(0) };
     const w = new T.PlaneGeometry(240000, 240000); w.rotateX(-Math.PI / 2); const sea = ground(1)(new T.Mesh(w, M.water)), shore = flat(city.near, M.near, 2); sea.receiveShadow = shore.receiveShadow = false;
     scene.add(sea, shore, flat(city.land, M.land, 3), flat(city.parks, M.park, 4));
     const streets = city.streets.map(s => { const n = s.length / 2, x = new Float32Array(n), z = new Float32Array(n); let a = 0, b = 0; for (let i = 0; i < n; i++) { x[i] = a += s[2 * i]; z[i] = b += s[2 * i + 1]; } return { x, z, w: 8 }; });
@@ -149,7 +149,7 @@ export class World {
     const C = this.mixC ||= {}, one = (n, key) => { const c = C[n] ||= new T.Color(); let r = 0, g = 0, b = 0; for (const k in mix) if (mix[k] > 0) { const q = PAL[k][key || n], w = mix[k]; r += q.r * w; g += q.g * w; b += q.b * w; } return c.setRGB(r, g, b, T.LinearSRGBColorSpace); }, M = this.M;
     for (const n of ['water', 'land', 'near', 'park', 'street', 'line', 'bed', 'steel']) M[n].color.copy(one(n)); M.deck.color.copy(C.bed); M.lid?.color.copy(C.bed); M.deck.userData.edge.value.copy(C.line); M.curb.color.copy(C.bed).multiplyScalar(1.25); if (M.plat) M.plat.color.copy(C.steel).lerp(C.line, .35); U.wall.value.copy(one('wall')); U.roof.value.copy(one('roof'));
     const num = n => { let v = 0; for (const k in mix) v += LOOK[k][n] * mix[k]; return v; }; U.night.value = num('night');
-    return { sky: one('sky'), sun: one('sun'), hemiA: one('hemiA'), hemiB: one('hemiB'), sunI: num('sunI'), hemiI: num('hemiI'), night: U.night.value };
+    U.sky.value.copy(one('sky')); return { sky: one('sky'), sun: one('sun'), hemiA: one('hemiA'), hemiB: one('hemiB'), sunI: num('sunI'), hemiI: num('hemiI'), night: U.night.value };
   }
   // height: how far tunnels sit below the street. veil: how much streets and buildings fade
   dig(height, veil) {
@@ -214,9 +214,9 @@ export class World {
   // amber edging along the stretches of track with a service alert
   warn(list) { // [{shape, from, to}] in metres along the shape
     for (const m of this.warned || []) { this.scene.remove(m); m.geometry.dispose(); } this.warned = []; if (!list.length) return; const lows = [], highs = [];
-    for (const { shape: s, from, to } of list) { let a = 0, b = s.c.length - 1; while (a < b && s.c[a + 1] < from) a++; while (b > a && s.c[b - 1] > to) b--; let i0 = a; const part = (i, j) => { const w = Array.from(s.w.slice(i, j + 1), v => v + 5.2), up = s.y[Math.min(j, i + 1)] > .5; if (j > i) (up ? highs : lows).push({ x: s.x.slice(i, j + 1), z: s.z.slice(i, j + 1), y: Array.from(s.y.slice(i, j + 1), v => up ? v - .15 : v), w }); }; for (let i = a + 1; i <= b; i++) if (i === b || s.y[i] > .5 !== s.y[i0 + 1] > .5) { part(i0, i); i0 = i; } }
-    const c = { color: 0xffa000, emissive: 0x8a4a00 }; this.wLow ||= ribbonMat({ ...c, depthTest: false, depthWrite: false }, { grow: GROW }); this.wHigh ||= ribbonMat(c, { grow: GROW });
-    if (lows.length) this.warned.push(ground(5.5)(new T.Mesh(ribbon(lows), this.wLow))); if (highs.length) { const m = new T.Mesh(ribbon(highs), this.wHigh); m.frustumCulled = false; this.warned.push(m); } this.scene.add(...this.warned);
+    for (const { shape: s, from, to } of list) { let a = 0, b = s.c.length - 1; while (a < b && s.c[a + 1] < from) a++; while (b > a && s.c[b - 1] > to) b--; let i0 = a; const part = (i, j) => { const w = Array.from(s.w.slice(i, j + 1), v => v + 3.4), up = s.y[Math.min(j, i + 1)] > .5; if (j > i) (up ? highs : lows).push({ x: s.x.slice(i, j + 1), z: s.z.slice(i, j + 1), y: Array.from(s.y.slice(i, j + 1), v => up ? v + .3 : v), w }); }; for (let i = a + 1; i <= b; i++) if (i === b || s.y[i] > .5 !== s.y[i0 + 1] > .5) { part(i0, i); i0 = i; } }
+    const c = { color: 0xffa000, emissive: 0x8a4a00 }; this.wLow ||= ribbonMat({ ...c, depthTest: false, depthWrite: false }, { grow: GROW, extra: .3, rim: 3.2 }); this.wHigh ||= ribbonMat({ ...c, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }, { grow: GROW, extra: .3, rim: 3.2 });
+    if (lows.length) this.warned.push(ground(7.5)(new T.Mesh(ribbon(lows), this.wLow))); if (highs.length) { const m = new T.Mesh(ribbon(highs), this.wHigh); m.frustumCulled = false; this.warned.push(m); } this.scene.add(...this.warned);
   }
   clear(x, z, r) { // distance test against streets and tracks
     for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (const s of this.idx.get(this.key(x + i * 100, z + j * 100)) || []) { const dx = s[2] - s[0], dz = s[3] - s[1], u = Math.max(0, Math.min(1, ((x - s[0]) * dx + (z - s[1]) * dz) / (dx * dx + dz * dz || 1))), d = Math.hypot(x - s[0] - dx * u, z - s[1] - dz * u); if (d < r + s[4]) return false; }

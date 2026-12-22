@@ -23,6 +23,11 @@ export const DEEP = 1.6, level = (y, u) => { if (y >= 0) return y; const s = Mat
 const AC = .22; // share of a run spent accelerating, and again braking
 const ease = u => { u = u < 0 ? 0 : u > 1 ? 1 : u; const k = 1 / (1 - AC); return u < AC ? k * u * u / (2 * AC) : u > 1 - AC ? 1 - k * (1 - u) * (1 - u) / (2 * AC) : k * (u - AC / 2); };
 
+// a plain name for the hours in three 24-bit masks: weekday, Saturday, Sunday
+export function whenRuns([w, sa, su]) {
+  const only = (m, hs) => m && [...Array(24).keys()].every(h => !(m >> h & 1) || hs.includes(h)), night = [22, 23, 0, 1, 2, 3, 4, 5, 6], rush = [6, 7, 8, 9, 10, 15, 16, 17, 18, 19, 20];
+  if (!w && (sa || su)) return only(sa | su, night) ? 'Late nights' : 'Weekends'; if (only(w | sa | su, night)) return 'Late nights'; if (w && !sa && !su) return only(w, rush) ? 'Rush hours' : 'Weekdays'; return 'Not at this hour';
+}
 export class Net {
   constructor(d) {
     this.d = d; this.origin = d.origin; this.routes = d.routes;
@@ -79,11 +84,11 @@ export class Net {
   }
   loadDay(now) {
     const n = nyc(now); if (this.day === n.ymd) return; this.day = n.ymd; this.trips = [];
-    for (const back of [1, 0]) {
+    for (const back of [1, 0, -1]) { // yesterday's late trains, today's, and the first few hours of tomorrow's
       const m = nyc(n.midnight - back * 86400 + 43200);
       for (const s of this.services(m.ymd, m.dow)) {
         const tr = this.d.trips[s]; if (!tr) continue; let t = 0;
-        for (let i = 0; i < tr.length; i += 3) { t += tr[i]; if (back && t < 72000) continue; this.trips.push({ id: s + back + '-' + i, t0: m.midnight + t, p: this.patterns[tr[i + 1]], tm: this.d.timings[tr[i + 2]] }); }
+        for (let i = 0; i < tr.length; i += 3) { t += tr[i]; if (back > 0 && t < 72000 || back < 0 && t > 18000) continue; this.trips.push({ id: s + m.ymd + '-' + i, t0: m.midnight + t, p: this.patterns[tr[i + 1]], tm: this.d.timings[tr[i + 2]] }); }
       }
     }
     for (const t of this.trips) t.t1 = t.t0 + t.tm.reduce((a, b) => a + b, 0);
@@ -120,7 +125,8 @@ export class Net {
   fit(si, F) { const m = this.on[si], o = []; let last = -1e9; for (const f of F) { const q = m.get(f[0]); if (q === undefined || q <= last) return null; o.push(last = q); } return o; }
   track(route, F, usual, dir) {
     if (usual) { const d = this.fit(usual.shape, F); if (d) return [usual.shape, d]; } const best = l => { let b = null; for (const si of l) { const d = this.fit(si, F); if (!d) continue; const len = d.at(-1) - d[0], tail = this.shape(si).len - d.at(-1); if (!b || len + tail * .01 < b[2]) b = [si, d, len + tail * .01]; } return b; };
-    const way = l => [...l].filter(si => (/\.S\d/.test(this.d.shapes[si][0]) ? 'S' : 'N') === dir), own = this.shapesOf[baseOf(route)] || [], all = [...this.d.shapes.keys()]; const b = best(way(own)) || best(way(all)) || best(own) || best(all); // same direction first: a short stop list can fit both if (b) return b;
+    const way = l => [...l].filter(si => (/\.S\d/.test(this.d.shapes[si][0]) ? 'S' : 'N') === dir), own = this.shapesOf[baseOf(route)] || [], all = [...this.d.shapes.keys()]; // same direction first: a short stop list can fit both
+    const b = best(way(own)) || best(way(all)) || best(own) || best(all); if (b) return b;
     this.offTrack++; let top = null; for (const si of this.d.shapes.keys()) { const m = this.on[si]; let last = -1e9, n = 0; const keep = F.filter(f => { const q = m.get(f[0]); if (q === undefined || q <= last) return false; last = q; n++; return true; }); if (!top || n > top[2]) top = [si, keep, n]; } // no single track passes every stop: use the one that passes most
     return top && top[2] ? [top[0], this.fit(top[0], top[1]), 0, top[1]] : null;
   }
@@ -198,6 +204,12 @@ export class Net {
       if (a >= now - 5 && a < now + 2700) put(t.id, t.p, k, a);
     }
     return o.sort((a, b) => a.at - b.at);
+  }
+  // which lines stop here at this time, and when the others do
+  serving(place, t) {
+    const n = nyc(t), h = Math.floor(n.secs / 3600), key = n.ymd + h; if (place.at === key) return place.serve; const on = this.services(n.ymd, n.dow), day = on.has('Weekday') ? 0 : on.has('Saturday') ? 1 : on.has('Sunday') ? 2 : n.dow === 0 ? 2 : n.dow === 6 ? 1 : 0, now = [], later = [];
+    for (const r of place.routes) { const b = [0, 0, 0]; for (const m of place.members) { const x = this.d.hours[m.i][r]; if (x) for (let i = 0; i < 3; i++) b[i] |= x[i]; } if (b[day] >> h & 1) now.push(r); else later.push([r, whenRuns(b)]); }
+    place.at = key; return place.serve = { now, later };
   }
   dir(p) { return /\.S\d/.test(this.d.shapes[p.shape][0]) ? 'S' : 'N'; }
   // gap between each train and the one ahead of it, in seconds, measured at the next stop they share

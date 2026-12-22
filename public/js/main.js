@@ -16,6 +16,7 @@ const when = (a, tn) => a.due ? 'Due' : mins(a.at - tn); // due: its time has co
 const mins = s => s < 30 ? 'Now' : Math.max(1, Math.round(s / 60)) + ' min';
 const far = m => m < 300 ? Math.max(10, Math.round(m * 3.281 / 10) * 10) + ' ft' : (m / 1609).toFixed(1) + ' mi';
 
+const lineOrder = ['1', '2', '3', '4', '5', '6', '7', 'A', 'C', 'E', 'B', 'D', 'F', 'M', 'G', 'J', 'Z', 'L', 'N', 'Q', 'R', 'W', 'GS', 'FS', 'H', 'SI'];
 const SHUTTLE = { GS: '42 St', FS: 'Franklin Av', H: 'Rockaway' }; // three different lines, all lettered S
 const lineName = r => SHUTTLE[r] ? SHUTTLE[r] + ' Shuttle' : net.routes[r][2];
 const nameOf = p => { const f = document.createDocumentFragment(); f.append(p.name); if (p.note) f.append(el('small', 'note', p.note)); return f; };
@@ -119,12 +120,13 @@ function controls(c) {
     if (pts.size === 1) (e.buttons & 2 || e.ctrlKey || e.shiftKey || sel.ride || sel.cab) ? turn(dx, dy) : pan(dx, dy);
     else if (pts.size === 2) { const [a, b] = [...pts.values()], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(a[0] - b[0], a[1] - b[1]), Math.atan2(b[1] - a[1], b[0] - a[0])]; if (mid) { zoom(mid[2] / m[2]); const r = Math.atan2(Math.sin(m[3] - mid[3]), Math.cos(m[3] - mid[3])); turn(-r / .0055, (m[1] - mid[1]) * .8); if (!sel.follow) pan(m[0] - mid[0], 0); } mid = m; }
   });
-  const up = e => { pts.delete(e.pointerId); mid = null; if (down && e.type === 'pointerup') tap(down[0], down[1]); down = null; }; c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up); c.addEventListener('pointerleave', () => { hov = hovPlace = null; $('tip').hidden = true; });
+  const up = e => { pts.delete(e.pointerId); mid = null; if (down && e.type === 'pointerup') tap(down[0], down[1]); down = null; }; c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up); c.addEventListener('pointerleave', () => { mouse = hov = hovPlace = null; $('tip').hidden = true; });
   c.addEventListener('contextmenu', e => e.preventDefault()); c.addEventListener('wheel', e => { e.preventDefault(); e.ctrlKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? zoom(Math.exp(clamp(e.deltaY, -120, 120) * (e.ctrlKey ? .009 : .0016))) : turn(-e.deltaX * .4, 0); }, { passive: false });
   $('zin').onclick = () => zoom(.62); $('zout').onclick = () => zoom(1.6);
 }
 /* one listener for every shortcut; silent while someone is typing */
 function shortcuts() {
+  addEventListener('keydown', e => { if (['Tab', 'Enter', ' '].includes(e.key) || e.key.startsWith('Arrow')) document.body.classList.add('kbd'); }, true); addEventListener('pointerdown', () => document.body.classList.remove('kbd'), true);
   addEventListener('keydown', e => {
     if (e.metaKey || e.ctrlKey || e.altKey) return; const a = e.target, typing = a.matches?.('input:not([type=range]),textarea,select,[contenteditable]'), slider = a.matches?.('input[type=range]'), k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (k === 'Escape') { escape(); return; } if (typing) return;
@@ -140,6 +142,7 @@ function rideKey() { if (sel.cab) cab(false); const t = centreTrain(); if (!t) r
 function cabKey() { if (sel.cab) return cab(false); const t = centreTrain(); if (!t) return; if (t !== sel.train) pickTrain(t); cab(true); }
 
 /* ---------- labels drawn over the scene ---------- */
+const AREAS = [['New Jersey', -11800, -3200], ['New Jersey', -15500, 6500], ['Manhattan', -3300, -5800], ['Brooklyn', -500, 8800], ['Queens', 9500, -800], ['The Bronx', 4600, -13200], ['Staten Island', -17800, 16200], ['Long Island', 24500, -1500], ['Westchester', 9500, -21500]];
 let hov = null, hovPlace = null, bunch = new Set(); // under the pointer; trains running too close together
 function beside(s) { if (s.nx === undefined) { s.nx = s.nz = 0; const m = s.members[0], p = net.patterns.find(q => q.stops.includes(m.i)); if (p) { net.at(net.shape(p.shape), p.d[p.stops.indexOf(m.i)], P0); const f = P0.dx > 0 ? -1 : 1; s.nx = -P0.dz * f; s.nz = P0.dx * f; } } return s.nx || s.nz; }
 const O = {}, hits = [], v3 = new T.Vector3(), sprites = new Map(), ly = y => level(y, net.under);
@@ -171,7 +174,7 @@ function drawLabels(tnow, dt) {
   }
   st.sort((a, b) => a[2] - b[2]); let n = 0;
   for (const [s, p] of st) {
-    if (n >= max) { s.spot = null; continue; } s.tw ||= g.measureText(s.name).width; const bw = s.routes.length * 15, bad = warned.has(s.key), w = Math.max(s.tw + (bad ? 20 : 0), bw) + 10, h = 36; let best = null;
+    if (n >= max) { s.spot = null; continue; } s.tw ||= g.measureText(s.name).width; const show = s.show || s.routes, bw = show.length * 15, bad = warned.has(s.key), w = Math.max(s.tw + (bad ? 20 : 0), bw) + 10, h = 36; let best = null;
     for (let ring = 0; ring < 2; ring++) for (let i = 0; i < SPOTS.length; i++) {
       const [ax, ay] = SPOTS[i], gap = ring * 34 + (dots ? 7 : 22), x = p[0] + ax * (w / 2 + gap) - w / 2, y = p[1] + ay * (h / 2 + gap) - h / 2; if (x < 4 || x + w > W - 4 || y + h > H - 4 || taken.some(b => over(b, x - pad, y - pad, w + pad * 2, h + pad * 2))) continue;
       let c = i * .1 + ring * .9; for (const b of trains) if (over(b, x, y, w, h)) c += 1.5; const id = ring * 8 + i; if (s.spot?.id === id) c -= 1; if (!best || c < best.c) best = { c, id, x: x - p[0], y: y - p[1] };
@@ -180,8 +183,9 @@ function drawLabels(tnow, dt) {
     taken.push([p[0] + s.spot.x, p[1] + s.spot.y, p[0] + s.spot.x + w, p[1] + s.spot.y + h], [p[0] + best.x, p[1] + best.y, p[0] + best.x + w, p[1] + best.y + h]);
     const x = p[0] + s.spot.x, y = p[1] + s.spot.y, cx = x + w / 2, ex = clamp(p[0], x, x + w), ey = clamp(p[1], y, y + h);
     if (Math.hypot(ex - p[0], ey - p[1]) > 9) { g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(ex, ey); g.lineWidth = 1.5; g.strokeStyle = N ? 'rgba(232,236,243,.6)' : 'rgba(20,22,26,.5)'; g.stroke(); } g.beginPath(); g.arc(p[0], p[1], dots ? 2.5 : 3.5, 0, 7); g.fillStyle = N ? '#f1f3f7' : '#16181b'; g.fill();
-    const tx = cx + (bad ? 10 : 0); g.textAlign = 'center'; g.lineWidth = 4.5; g.strokeStyle = N ? 'rgba(14,18,26,.92)' : 'rgba(255,255,255,.88)'; g.strokeText(s.name, tx, y + 10); g.fillStyle = N ? '#f1f3f7' : '#16181b'; g.fillText(s.name, tx, y + 10); if (bad) triangle(cx - s.tw / 2 - 3, y + 9); s.routes.forEach((r, i) => stamp(r, cx - bw / 2 + 7.5 + i * 15, y + 27, 13, 0)); hits.push({ x0: x - 3, y0: y - 4, x1: x + w + 3, y1: y + h + 2, place: s });
+    const tx = cx + (bad ? 10 : 0); g.textAlign = 'center'; g.lineWidth = 4.5; g.strokeStyle = N ? 'rgba(14,18,26,.92)' : 'rgba(255,255,255,.88)'; g.strokeText(s.name, tx, y + 10); g.fillStyle = N ? '#f1f3f7' : '#16181b'; g.fillText(s.name, tx, y + 10); if (bad) triangle(cx - s.tw / 2 - 3, y + 9); show.forEach((r, i) => stamp(r, cx - bw / 2 + 7.5 + i * 15, y + 27, 13, 0)); hits.push({ x0: x - 3, y0: y - 4, x1: x + w + 3, y1: y + h + 2, place: s });
   }
+  if (D > 5500 && !sel.cab) for (const [t, x, z] of AREAS) { const p = proj(x, 0, z); g.font = `600 14px ${FONT}`; const w = g.measureText(t).width; if (!p || p[0] - w / 2 < 6 || p[0] + w / 2 > W - 6 || p[1] < 74 || p[1] > H - 14 || taken.some(b => over(b, p[0] - w / 2 - 6, p[1] - 12, w + 12, 24)) || trains.some(b => over(b, p[0] - w / 2, p[1] - 10, w, 20))) continue; taken.push([p[0] - w / 2 - 6, p[1] - 12, p[0] + w / 2 + 6, p[1] + 12]); hits.push({ area: t, x0: p[0] - w / 2, x1: p[0] + w / 2, y0: p[1] - 9, y1: p[1] + 9 }); g.textAlign = 'center'; g.lineWidth = 4; g.strokeStyle = N ? 'rgba(14,18,26,.8)' : 'rgba(255,255,255,.7)'; g.strokeText(t, p[0], p[1]); g.fillStyle = N ? '#a9b4c6' : '#5a5e64'; g.fillText(t, p[0], p[1]); }
   const pt = hov && list.find(q => q.t === hov); if (pt) tag(pt.t, [pt.p[0], pt.p[1] - up]);
 }
 function triangle(x, y) { const g = O.g; g.beginPath(); g.moveTo(x, y - 7); g.lineTo(x + 8, y + 6); g.lineTo(x - 8, y + 6); g.closePath(); g.fillStyle = '#ffa000'; g.strokeStyle = '#ffa000'; g.lineWidth = 2; g.stroke(); g.fill(); g.fillStyle = '#16181b'; g.fillRect(x - 1, y - 3, 2, 5); g.fillRect(x - 1, y + 3.4, 2, 2); }
@@ -195,8 +199,8 @@ function tag(t, p) {
   const g = O.g, N = dark(), nm = net.stations[t.p.stops[t.nx]].name, a = t.moving ? 'Next: ' + nm : 'At ' + nm, b = t.moving ? ' · ' + far(t.gap) : ''; g.textAlign = 'left'; g.font = `600 13px ${FONT}`; const wa = g.measureText(a).width; g.font = `400 13px ${FONT}`; const w = wa + g.measureText(b).width + 22, y = p[1] - 47, x = clamp(p[0] - w / 2, 6, Math.max(6, W - w - 66));
   g.beginPath(); g.roundRect(x, y, w, 26, 13); g.fillStyle = N ? 'rgba(24,29,39,.96)' : 'rgba(250,249,247,.97)'; g.fill(); g.lineWidth = 2; g.strokeStyle = color(t.route); g.stroke(); g.fillStyle = N ? '#f1f3f7' : '#16181b'; g.font = `600 13px ${FONT}`; g.fillText(a, x + 11, y + 13.5); g.fillStyle = N ? '#aab3c2' : '#5c6066'; g.font = `400 13px ${FONT}`; g.fillText(b, x + 11 + wa, y + 13.5);
 }
-const hit = (x, y) => { for (let i = hits.length - 1; i >= 0; i--) { const h = hits[i]; if (x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1) return h; } let best = null, bd = 26; for (const t of net.trains.values()) { if (!shown(t) || sel.cab && t === sel.train) continue; for (let k = .1; k < 1; k += .2) { net.at(t.shape, t.s - t.L * k, P1); const p = proj(P1.x - P1.dz * P1.w * t.f, P1.y + 2, P1.z + P1.dx * P1.w * t.f); if (p) { const d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; best = t; } } } } return best && { train: best }; };
-let hv = 0; const hover = (x, y) => { const t = performance.now(); if (t - hv < 60) return; hv = t; const h = hit(x, y); hov = h?.train || null; if (h?.place !== hovPlace) { hovPlace = h?.place || null; paintTip(); } $('gl').style.cursor = h ? 'pointer' : 'grab'; };
+const hit = (x, y) => { for (let i = hits.length - 1; i >= 0; i--) { const h = hits[i]; if (!h.area && x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1) return h; } let best = null, bd = 26; for (const t of net.trains.values()) { if (!shown(t) || sel.cab && t === sel.train) continue; for (let k = .1; k < 1; k += .2) { net.at(t.shape, t.s - t.L * k, P1); const p = proj(P1.x - P1.dz * P1.w * t.f, P1.y + 2, P1.z + P1.dx * P1.w * t.f); if (p) { const d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; best = t; } } } } return best && { train: best }; };
+let hv = 0, mouse = null; const hover = (x, y) => { mouse = [x, y]; const t = performance.now(); if (t - hv < 60) return; hv = t; const h = hit(x, y); hov = h?.train || null; if (h?.place !== hovPlace) { hovPlace = h?.place || null; paintTip(); } $('gl').style.cursor = h ? 'pointer' : 'grab'; };
 const tap = (x, y) => { closeFind(); const h = hit(x, y); if (h?.train) pickTrain(h.train); else if (h?.place) pickPlace(h.place); };
 // arrivals at a station, grouped by direction: [[direction, trains], ...], soonest direction first
 const byWay = (p, tn) => { const m = new Map(); for (const a of net.arrivals(p, tn, timetableOnly())) (m.get(a.way) || m.set(a.way, []).get(a.way)).push(a); return [...m]; };
@@ -204,7 +208,7 @@ const byWay = (p, tn) => { const m = new Map(); for (const a of net.arrivals(p, 
 function paintTip() {
   const p = hovPlace, b = $('tip'); if (!p || p === sel.place || sel.cab) { b.hidden = true; return; } const h = hits.find(q => q.place === p); if (!h) { b.hidden = true; return; } const tn = clock();
   const ways = byWay(p, tn), each = ways.length < 3 ? 3 : 2, rows = replay?.src === 'recorded' ? [el('p', '', 'Recordings hold train positions, not arrival times.')] : ways.slice(0, 5).flatMap(([w, l]) => [el('p', 'way', w), ...l.slice(0, each).map(a => { const r = el('div'); r.append(bullet(a.route), el('span', 'to', a.head), el('span', 'at', when(a, tn))); return r; })]);
-  const h1 = el('b'); h1.append(nameOf(p)); b.replaceChildren(h1, ...(rows.length ? rows : [el('p', '', 'No trains due soon.')])); b.hidden = false; const w = b.offsetWidth, hh = b.offsetHeight; b.style.left = clamp((h.x0 + h.x1) / 2 - w / 2, 8, W - w - 8) + 'px'; b.style.top = (h.y1 + hh + 10 < H ? h.y1 + 6 : Math.max(70, h.y0 - hh - 6)) + 'px';
+  const h1 = el('b'); h1.append(nameOf(p)); const oth = net.serving(p, tn).later; if (oth.length) { const o = el('p', 'also'); o.append(...others(oth)); rows.push(o); } b.replaceChildren(h1, ...(rows.length ? rows : [el('p', '', 'No trains due soon.')])); b.hidden = false; const w = b.offsetWidth, hh = b.offsetHeight; b.style.left = clamp((h.x0 + h.x1) / 2 - w / 2, 8, W - w - 8) + 'px'; b.style.top = (h.y1 + hh + 10 < H ? h.y1 + 6 : Math.max(70, h.y0 - hh - 6)) + 'px';
 }
 
 /* ---------- service alerts ---------- */
@@ -212,26 +216,33 @@ let alerts = [], alertsAt = 0, marked = false; const warned = new Set(); // stat
 const base = r => r.length > 1 && r.endsWith('X') ? r[0] : r, ALERT = '#ffa000', alertsFor = r => alerts.filter(a => a.routes.includes(base(r)));
 const rich = s => { const f = document.createDocumentFragment(); s.split(/\[([A-Z0-9]{1,3})\]/).forEach((q, i) => f.append(i % 2 ? net.routes[q === 'SIR' ? 'SI' : q] ? bullet(q === 'SIR' ? 'SI' : q) : q : q)); return f; };
 function alertRow(a, lines) {
-  const d = el('details', a.planned ? 'plan' : ''), s = el('summary'); if (lines) for (const r of a.routes.slice(0, 8)) if (!a.title.includes('[' + r + ']')) s.append(bullet(r)); const h = el('span', 'tt'); h.append(rich(a.title)); s.append(el('em', '', a.planned ? 'Planned work' : 'Alert'), h); d.append(s);
+  const d = el('details', a.planned ? 'plan' : ''), s = el('summary'); if (lines) for (const r of a.routes.slice(0, 8)) if (!a.title.includes('[' + r + ']')) s.append(bullet(r)); const h = el('span', 'tt'); h.append(rich(a.title)); s.append(el('em', '', a.planned ? 'Planned work' : a.impact === 4 ? 'Station' : a.impact < 2 ? 'Delays' : a.impact === 2 ? 'Change' : 'Note'), h); d.append(s);
   if (a.text) { const t = el('p'); t.append(rich(a.text)); d.append(t); } if (a.stops.length) { const n = [...new Set(a.stops.map(i => net.byId.get(i)?.name).filter(Boolean))]; if (n.length) d.append(el('p', 'at', 'Stations: ' + n.slice(0, 12).join(', ') + (n.length > 12 ? ' and ' + (n.length - 12) + ' more' : ''))); }
   if (a.routes.length && lines) { const b = el('button', 'pill', 'Show ' + (a.routes.length > 1 ? 'the ' + badge(a.routes[0]) : 'line')); b.onclick = () => { $('alerts').hidden = true; sel.train = sel.place = null; wholeLine(a.routes[0]); }; d.append(b); } return d;
 }
 async function pollAlerts() {
-  try { const r = await fetch('api/alerts'); if (r.ok) { const d = await r.json(); alerts = d.alerts || []; alertsAt = now(); useAlerts(); } } catch { /* try again next time */ } setTimeout(pollAlerts, 60000);
+  try { const r = await fetch('api/alerts'); if (r.ok) { const d = await r.json(); alerts = (d.alerts || []).map(a => ({ impact: 3, ...a })); alertsAt = now(); useAlerts(); } } catch { /* try again next time */ } setTimeout(pollAlerts, 60000);
+}
+const KINDS = [['Delays and stopped service', a => a.impact < 2 && !a.planned], ['Skipped stops and reroutes', a => a.impact === 2 && !a.planned], ['Other service notes', a => a.impact === 3 && !a.planned], ['Planned work', a => a.planned && a.impact < 4], ['Entrances, elevators and machines', a => a.impact === 4]];
+let alertLine = null; const troubles = () => alerts.filter(a => !a.planned && a.impact < 4);
+function paintAlerts() {
+  const lines = [...new Set(alerts.flatMap(a => a.routes))].sort((a, b) => lineOrder.indexOf(a) - lineOrder.indexOf(b)); if (alertLine && !lines.includes(alertLine)) alertLine = null;
+  const pick = (label, r) => { const b = el('button', r ? 'chip' : 'pill', r ? undefined : label); if (r) b.append(bullet(r)); b.setAttribute('aria-pressed', alertLine === r); b.setAttribute('aria-label', r ? 'Only alerts for ' + lineName(r) : 'Alerts for all lines'); b.onclick = () => { alertLine = r; paintAlerts(); $('afil').children[r ? lines.indexOf(r) + 1 : 0]?.focus(); }; return b; };
+  $('afil').replaceChildren(...(lines.length > 1 ? [pick('All', null), ...lines.map(r => pick('', r))] : [])); const list = alertLine ? alerts.filter(a => a.routes.includes(alertLine)) : alerts;
+  $('al').replaceChildren(...(list.length ? KINDS.flatMap(([n, f]) => { const l = list.filter(f); return l.length ? [el('h3', '', n), ...l.map(a => alertRow(a, true))] : []; }) : [el('p', 'none', alertsAt ? 'No service alerts right now.' : 'Alerts haven’t loaded yet.')]));
+}
+// the track an alert covers: between the stations it names, or every branch of its lines when it names none
+function alertTrack(a) {
+  const marks = []; for (const r of a.routes) { const pats = [...(net.byRoute[r] || []), ...(net.byRoute[r + 'X'] || [])], done = new Set(), ids = a.stops.map(i => net.byId.get(i)?.i).filter(i => i !== undefined);
+    for (const p of pats.sort((x, y) => y.stops.length - x.stops.length)) { const at = ids.map(i => p.stops.indexOf(i)).filter(i => i >= 0).map(i => p.d[i]), fresh = ids.length ? at.length : p.stops.some(i => !done.has(net.dir(p) + i)); if (!fresh || ids.length && done.has(net.dir(p) + at.length)) continue; if (ids.length) done.add(net.dir(p) + at.length); else for (const i of p.stops) done.add(net.dir(p) + i); marks.push({ shape: net.shape(p.shape), from: at.length ? Math.min(...at) - 350 : p.d[0] - 60, to: at.length ? Math.max(...at) + 350 : p.d.at(-1) + 60 }); } }
+  return marks;
 }
 function useAlerts() {
-  const cur = alerts.filter(a => !a.planned), marks = []; warned.clear();
-  for (const a of cur) {
-    for (const i of a.stops) { const s = net.byId.get(i); if (s) warned.add(s.complex); }
-    for (const r of a.routes) for (const dir of ['N', 'S']) {
-      const p = (net.byRoute[r] || []).filter(q => net.dir(q) === dir).reduce((m, q) => !m || q.stops.length > m.stops.length ? q : m, null); if (!p) continue; const at = a.stops.map(i => p.stops.indexOf(net.byId.get(i)?.i)).filter(i => i >= 0).map(i => p.d[i]);
-      if (a.stops.length && !at.length) continue; marks.push({ shape: net.shape(p.shape), from: at.length ? Math.min(...at) - 350 : 0, to: at.length ? Math.max(...at) + 350 : 1e9 }); if (!a.stops.length) break; // both directions share the track
-    }
-  }
-  // today's alerts don't belong to a replay
-  world.warn(replay ? [] : marks); marked = !replay && marks.length > 0; if (replay) { warned.clear(); $('alerts').hidden = true; } $('bell').hidden = !!replay; $('bell').classList.toggle('on', cur.length > 0); $('bn').textContent = cur.length || ''; $('bell').setAttribute('aria-label', cur.length ? cur.length + ' service alerts' : 'Service alerts');
-  const hot = new Set(cur.flatMap(a => a.routes)), plan = new Set(alerts.filter(a => a.planned).flatMap(a => a.routes)); for (const b of $('lines').children) { const r = b.dataset.r, h = !replay && hot.has(r), p = !replay && !h && plan.has(r); b.classList.toggle('hot', h); b.classList.toggle('plan', p); b.setAttribute('aria-label', lineName(r) + (h ? ', service alert' : p ? ', planned work' : '')); } $('dots').hidden = replay || !alerts.length;
-  $('al').replaceChildren(...(alerts.length ? alerts.map(a => alertRow(a, true)) : [el('p', 'none', 'No service alerts right now.')])); whyKey = ''; paintSheet();
+  const cur = troubles(), marks = replay ? [] : cur.flatMap(alertTrack); warned.clear(); if (!replay) for (const a of cur) for (const i of a.stops) { const s = net.byId.get(i); if (s) warned.add(s.complex); }
+  world.warn(marks); marked = marks.length > 0; if (replay) $('alerts').hidden = true;
+  $('bell').hidden = !!replay || !hosted; $('bell').classList.toggle('on', cur.length > 0); $('bn').textContent = cur.length || ''; $('bell').setAttribute('aria-label', cur.length ? cur.length + ' service alerts' : 'Service alerts');
+  const hot = new Set(cur.flatMap(a => a.routes)), plan = new Set(alerts.filter(a => a.planned && a.impact < 4).flatMap(a => a.routes)); for (const b of $('lines').children) { const r = b.dataset.r, h = !replay && hot.has(r), p = !replay && !h && plan.has(r); b.classList.toggle('hot', h); b.classList.toggle('plan', p); b.setAttribute('aria-label', lineName(r) + (h ? ', service alert' : p ? ', planned work' : '')); } $('dots').hidden = replay || !alerts.length;
+  paintAlerts(); whyKey = ''; paintSheet();
 }
 let whyKey = '';
 function paintWhy(list) { const k = list.map(a => a.id).join() + (sel.train?.id || sel.place?.key || sel.line); if (k === whyKey) return; whyKey = k; $('why').replaceChildren(...list.slice(0, 4).map(a => alertRow(a))); $('why').hidden = !list.length; }
@@ -242,7 +253,7 @@ function legend() { const rows = []; if (marked && !sel.cab) rows.push(['al', 'T
 function deselect() { sel.train = sel.place = null; sel.follow = sel.ride = false; if (sel.cab) cab(false); }
 function pickTrain(t, o = {}) { const cabOn = sel.cab; sel.train = t; sel.place = null; sel.follow = true; sel.ride = o.ride ?? false; sel.all = false; if (cabOn) { sel.cabNew = true; return paintHud(); } if (sel.line && !shown(t)) sel.line = null; world.trace(sel.line && t.shape, color(t.route)); if (sel.ride) sel.rel = Math.PI - .6; flyTo({ dist: o.dist ?? Math.min(view.dist, 420), pitch: o.pitch ?? clamp(view.pitch, .35, .75) }, 1400); open(); }
 function ride() { sel.follow = true; sel.ride = !sel.ride; if (sel.ride) { sel.rel = Math.PI - .5; flyTo({ dist: 105, pitch: sel.train.h.y > 4 ? .44 : .62 }, 1600); } paintSheet(); }
-function cab(on) { if (on === !!sel.cab) return; sel.cab = on; sel.look = sel.tilt = 0; sel.cabNew = true; $('hud').hidden = !on; $('sheet').hidden = on || !(sel.train || sel.place || sel.line); $('tip').hidden = true; if (on) { sel.follow = true; $('hx').focus({ preventScroll: true }); paintHud(); } else { if (sel.train) { sel.ride = true; sel.rel = Math.PI - .5; view.dist = 40; view.pitch = .25; flyTo({ dist: 115, pitch: .46 }, 1300); } paintSheet(true); } }
+function cab(on) { if (on === !!sel.cab) return; sel.cab = on; sel.look = sel.tilt = 0; sel.cabNew = true; $('hud').hidden = !on; $('sheet').hidden = on || !(sel.train || sel.place || sel.line); $('tip').hidden = true; if (on) { closeFind(); for (const id of ['info', 'alerts']) $(id).hidden = true; sel.follow = true; $('hx').focus({ preventScroll: true }); paintHud(); } else { if (sel.train) { sel.ride = true; sel.rel = Math.PI - .5; view.dist = 40; view.pitch = .25; flyTo({ dist: 115, pitch: .46 }, 1300); } paintSheet(true); } }
 function paintHud() { const t = sel.train; if (!t || !sel.cab) return; const s = net.stations[t.p.stops[t.nx]].name; $('hb').replaceChildren(bullet(t.route)); $('hs').textContent = (t.moving ? 'Next: ' : 'At ') + s; $('hi').textContent = (t.moving ? far(t.gap) + (t.A ? ' · ' + (net.due(t, t.nx, clock()) ? 'Due' : mins(net.eta(t, t.nx, clock()) - clock())) : '') : t.nx === t.p.stops.length - 1 ? 'End of the line' : 'Stopped') + ' · to ' + t.p.head; $('mph').textContent = Math.round((t.spd || 0) * 2.237); }
 function wholeLine(r, shape) {
   sel.line = r; sel.follow = sel.ride = false; shape ||= net.shape((net.byRoute[r] || []).reduce((a, b) => b.stops.length > a.stops.length ? b : a).shape); world.trace(shape, color(r)); let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (let i = 0; i < shape.x.length; i++) { a = Math.min(a, shape.x[i]); b = Math.max(b, shape.x[i]); c = Math.min(c, shape.z[i]); d = Math.max(d, shape.z[i]); }
@@ -252,6 +263,8 @@ function pickPlace(p, dist = 900) { if (sel.cab) cab(false); sel.place = p; sel.
 function back() { if (sel.line && (sel.train || sel.place)) { if (sel.train && sel.fromLine) { deselect(); wholeLine(sel.line); sel.fromLine = false; return; } sel.line = null; world.trace(null); paintSheet(true); return; } deselect(); sel.line = null; world.trace(null); $('sheet').hidden = true; }
 function open() { $('sheet').hidden = false; paintSheet(true); }
 const at = t => { const { secs } = nyc(t), h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60; return (h % 12 || 12) + ':' + String(m).padStart(2, '0'); };
+// lines that serve a station at other times, grouped by when
+let serveKey = ''; function others(later) { const m = new Map(); for (const [q, w] of later) (m.get(w) || m.set(w, []).get(w)).push(q); return [...m].map(([w, l]) => { const e = el('span', 'other'); e.append(w + ' ', ...l.map(bullet)); return e; }); }
 let headKey = '', healthAt = 0;
 function paintSheet(fresh) {
   const t = sel.train, p = sel.place, tn = clock(); bunch.clear(); if ($('sheet').hidden) return; $('acts').hidden = !t; $('strip').hidden = !t || sel.all; $('full').hidden = !t || !sel.all; $('more').hidden = !t; $('board').hidden = !p; $('health').hidden = !(sel.line && !t && !p); if (!t) $('skip').hidden = true;
@@ -263,7 +276,7 @@ function paintSheet(fresh) {
     $('more').textContent = sel.all ? 'Show fewer stops' : 'Show all ' + rest + ' stops'; $('more').setAttribute('aria-expanded', !!sel.all); $('more').hidden = rest <= (W < 720 ? 3 : 4);
     $('ride').setAttribute('aria-pressed', sel.ride); $('ride').textContent = sel.ride ? 'Riding' : 'Ride along'; $('follow').hidden = sel.follow; $('line').textContent = sel.line ? 'All lines' : 'Whole line'; paintWhy(replay ? [] : alertsFor(t.route));
   } else if (p) {
-    if (fresh) { const h = el('h2'); h.append(nameOf(p)); $('hd').replaceChildren(h); $('state').replaceChildren(...p.routes.map(bullet)); } const ids = p.members.map(m => m.id); paintWhy(replay ? [] : alerts.filter(a => a.stops.some(s => ids.includes(s)) || !a.stops.length && !a.planned && a.routes.some(r => p.routes.includes(r)))); $('follow').hidden = true;
+    if (fresh) { const h = el('h2'); h.append(nameOf(p)); $('hd').replaceChildren(h); } { const v = net.serving(p, tn), k = p.key + v.now.join() + v.later.join(); if (fresh || serveKey !== k) { serveKey = k; $('state').replaceChildren(...(v.now.length ? v.now.map(bullet) : [el('span', '', 'No trains stop here at this hour')]), ...others(v.later)); } } const ids = p.members.map(m => m.id); paintWhy(replay ? [] : alerts.filter(a => a.stops.some(s => ids.includes(s)) || !a.stops.length && !a.planned && a.impact < 4 && a.routes.some(r => p.routes.includes(r)))); $('follow').hidden = true;
     if (replay?.src === 'recorded') { $('board').replaceChildren(el('li', 'none', 'Recordings hold train positions, not arrival times.')); return; }
     const rows = byWay(p, tn).flatMap(([way, list]) => {
       const groups = new Map(); for (const a of list) { const k = a.route + '|' + a.head, g = groups.get(k) || groups.set(k, []).get(k); if (g.length < 3) g.push(a); }
@@ -293,7 +306,7 @@ function openFind() { const f = $('find'); if (!f.hidden) return closeFind(); if
 function results() {
   const q = $('q').value.trim().toLowerCase().replace(/\bstreet\b/g, 'st').replace(/\bavenue\b/g, 'av').replace(/(\d+)(st|nd|rd|th)\b/g, '$1'), words = q.split(/[\s-]+/).filter(Boolean);
   const m = words.length ? net.places.filter(p => { const n = p.name.toLowerCase(); return words.every(w => n.includes(w)); }).sort((a, b) => b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q) || b.routes.length - a.routes.length) : [...net.places].sort((a, b) => b.routes.length - a.routes.length);
-  $('res').replaceChildren(...(m.length ? m.slice(0, 40).map(p => { const li = el('li'), b = el('button'), s = el('span', 'bs'); s.append(...p.routes.map(bullet)); const n = el('span', 'to'); n.append(nameOf(p)); b.append(n, s); b.onclick = () => { closeFind(); pickPlace(p); }; li.append(b); return li; }) : [el('li', 'none', 'No station with that name.')]));
+  $('res').replaceChildren(...(m.length ? m.slice(0, 40).map(p => { const li = el('li'), b = el('button'), s = el('span', 'bs'), v = net.serving(p, clock()); s.append(...(v.now.length ? v.now : p.routes).map(q => { const e = bullet(q); if (!v.now.length) e.classList.add('off'); return e; })); const n = el('span', 'to'); n.append(nameOf(p)); b.append(n, s); b.onclick = () => { closeFind(); pickPlace(p); }; li.append(b); return li; }) : [el('li', 'none', 'No station with that name.')]));
 }
 function nearMe() {
   const done = () => { $('near').textContent = 'Near me'; $('near').disabled = false; }; $('near').textContent = 'Locating…'; $('near').disabled = true; $('loc').hidden = true;
@@ -345,7 +358,7 @@ function begin() { // open on a moving train up on a viaduct
 
 /* ---------- start ---------- */
 function size() { W = innerWidth; H = innerHeight; dpr = Math.min(devicePixelRatio || 1, 2); renderer.setPixelRatio(Math.min(dpr, res)); renderer.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); const c = $('ov'); c.width = W * dpr; c.height = H * dpr; sprites.clear(); }
-let res = 1.5, last = 0, lastUi = 0, lastRef = 0, lastHud = 0, q = { n: 0, t: 0, was: 0, done: false };
+let shownHour = 0, res = 1.5, last = 0, lastUi = 0, lastRef = 0, lastHud = 0, lastTip = 0, q = { n: 0, t: 0, was: 0, done: false };
 function frame(ts) {
   const ms = last ? ts - last : 16, dt = Math.min(.1, ms / 1000); last = ts;
   if (ms > 3000 && !replay) { net.reset(now()); if (sel.train && !net.trains.has(sel.train.id)) deselect(); else if (sel.train) sel.train = net.trains.get(sel.train.id); } // back from another tab: go straight to the current positions
@@ -361,7 +374,7 @@ function step(ts, dt, fixed, budget = 2) {
   if (sel.train && !net.trains.has(sel.train.id)) { deselect(); if (!sel.line) $('sheet').hidden = true; else paintSheet(true); }
   lighting(tn, dt); moveCam(ts, dt); world.update(view.x, view.z, -Math.cos(view.yaw), -Math.sin(view.yaw), sel.cab ? 560 : view.dist, budget); drawCars(); renderer.render(scene, cam); drawLabels(tn, dt); $('ndl').style.transform = `rotate(${-(view.yaw * 180 / Math.PI + 90) + 180}deg)`;
   if (ts - lastHud > 200) { lastHud = ts; if (sel.cab) paintHud(); if (replay) paintTime(); if (sel.train && sel.train.p.stops[sel.train.nx] !== sel.shownNx) { sel.shownNx = sel.train.p.stops[sel.train.nx]; paintSheet(); } }
-  if (ts - lastUi > (replay ? 400 : 1000) || !lastUi) { lastUi = ts; $('clock').firstChild.textContent = at(tn); $('ap').textContent = nyc(tn).secs < 43200 ? 'AM' : 'PM'; const age = Math.round(tn - net.liveAt), L = !!net.liveTrips; $('st').className = replay ? 'past' : L ? age > 90 ? 'late' : 'live' : ''; $('stt').textContent = replay ? replay.src === 'recorded' ? loading() ? 'Loading replay' : 'Replay' : 'Timetable replay' : L ? 'Live · ' + age + ' s ago' : 'Timetable'; $('cnt').textContent = loading() ? '' : net.trains.size + ' trains'; legend(); paintSheet(); if (hovPlace) paintTip(); }
+  if (ts - lastUi > (replay ? 400 : 1000) || !lastUi) { lastUi = ts; $('clock').firstChild.textContent = at(tn); $('ap').textContent = nyc(tn).secs < 43200 ? 'AM' : 'PM'; const age = Math.round(tn - net.liveAt), L = !!net.liveTrips, old = !replay && hosted && (!L || age > 90); $('stale').hidden = !old || sel.cab; if (old) $('stale').textContent = L ? 'Live data is ' + Math.round(age / 60) + (age < 90 * 1.34 ? ' minute' : ' minutes') + ' old. Trains may not be where they’re drawn.' : 'Live data is missing. Showing where the timetable says trains should be.'; $('st').className = replay ? 'past' : L ? age > 90 ? 'late' : 'live' : hosted ? 'late' : ''; $('stt').textContent = replay ? replay.src === 'recorded' ? loading() ? 'Loading replay' : 'Replay' : 'Timetable replay' : L ? 'Live · ' + (age < 120 ? age + ' s' : Math.round(age / 60) + ' min') + ' ago' : hosted ? 'No live data' : 'Timetable'; { const k = Math.floor(tn / 3600); if (k !== shownHour) { shownHour = k; for (const p of net.places) p.show = net.serving(p, tn).now; } } $('cnt').textContent = loading() ? '' : net.trains.size + ' trains'; legend(); paintSheet(); } if (hovPlace && ts - lastTip > 250) { lastTip = ts; const h = mouse && hit(mouse[0], mouse[1]); if (h?.place === hovPlace) paintTip(); else { hovPlace = null; $('tip').hidden = true; } }
 }
 async function load(name) {
   const r = await fetch('data/' + name + '.json'); if (!r.ok) throw Error(name); const rd = r.body.getReader(), parts = []; for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); load.n = (load.n || 0) + value.length; $('msg').textContent = 'Loading the network, ' + (load.n / 1e6).toFixed(1) + ' MB'; } return JSON.parse(await new Blob(parts).text());
@@ -376,7 +389,7 @@ async function load(name) {
     on('line', () => { const t = sel.train; if (sel.line) { sel.line = null; world.trace(null); pickTrain(t); } else { sel.fromLine = true; wholeLine(base(t.route), t.shape); } }); on('north', () => { if (sel.ride) { sel.ride = false; paintSheet(); } flyTo({ yaw: Math.PI / 2 }, 700); });
     on('city', () => { closeFind(); if (sel.cab) cab(false); deselect(); sel.line = null; world.trace(null); $('sheet').hidden = true; flyTo({ x: -2600, z: -1500, dist: W < 720 ? 15000 : 11000, pitch: .78, yaw: Math.PI / 2 + .5 }, 2000); }); on('inf', () => toggle('info')); on('bell', () => toggle('alerts')); on('ix', () => $('info').hidden = true); on('ax', () => $('alerts').hidden = true);
     on('dig', () => setDig(!digTo)); on('tm', () => replay ? closeTime() : openTime()); on('tx', closeTime); on('play', playPause); on('sp', () => { replay.speed = SPEEDS[(SPEEDS.indexOf(replay.speed) + 1) % SPEEDS.length]; paintTime(); }); on('rec', () => source('recorded')); on('sch', () => source('timetable')); $('ts').oninput = () => { replay.t = +$('ts').value; replay.moved = true; paintTime(); };
-    $('lines').replaceChildren(...['1', '2', '3', '4', '5', '6', '7', 'A', 'C', 'E', 'B', 'D', 'F', 'M', 'G', 'J', 'Z', 'L', 'N', 'Q', 'R', 'W', 'GS', 'FS', 'H', 'SI'].filter(r => net.byRoute[r]).map(r => { const b = el('button', SHUTTLE[r] ? 'wide' : ''); b.append(bullet(r)); if (SHUTTLE[r]) b.append(SHUTTLE[r]); b.dataset.r = r; b.title = lineName(r); b.setAttribute('aria-label', lineName(r)); b.onclick = () => { closeFind(); deselect(); wholeLine(r); }; return b; }));
-    document.fonts?.ready.then(() => { sprites.clear(); for (const p of net.places) p.tw = 0; }); window.APP = { T, U, cam, scene, hits, get veil() { return veil; }, net, world, view, sel, step, size, pickTrain, pickPlace, wholeLine, flyTo, cab, setDig, openTime, closeTime, get replay() { return replay; }, set fakeAlerts(a) { alerts = a; useAlerts(); }, renderer }; lastRef = lastUi = 0; await poll(); requestAnimationFrame(frame); $('load').remove(); $('app').hidden = false;
+    $('lines').replaceChildren(...lineOrder.filter(r => net.byRoute[r]).map(r => { const b = el('button', SHUTTLE[r] ? 'wide' : ''); b.append(bullet(r)); if (SHUTTLE[r]) b.append(SHUTTLE[r]); b.dataset.r = r; b.title = lineName(r); b.setAttribute('aria-label', lineName(r)); b.onclick = () => { closeFind(); deselect(); wholeLine(r); }; return b; }));
+    document.fonts?.ready.then(() => { sprites.clear(); for (const p of net.places) p.tw = 0; }); window.APP = { T, U, cam, scene, hits, get veil() { return veil; }, net, world, view, sel, step, size, pickTrain, pickPlace, wholeLine, flyTo, cab, setDig, openTime, closeTime, get replay() { return replay; }, set fakeAlerts(a) { alerts = a; hosted = true; useAlerts(); }, alertTrack, paintAlerts, paintSheet, paintHud, bullet, renderer }; lastRef = lastUi = 0; await poll(); requestAnimationFrame(frame); $('load').remove(); $('app').hidden = false;
   } catch (e) { console.error(e); $('msg').textContent = /webgl|context/i.test(e.message) ? 'This browser can’t draw 3D graphics. Turn on hardware acceleration, or try another browser.' : 'The map didn’t load. Reload the page to try again.'; }
 })();

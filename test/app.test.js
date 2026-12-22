@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import bindings from 'gtfs-realtime-bindings';
 import { readFileSync } from 'node:fs';
 import { parse } from '../feed.js';
+import { impact } from '../alerts.js';
 import { Net } from '../public/js/net.js';
 const { FeedMessage } = bindings.transit_realtime, load = () => new Net(JSON.parse(readFileSync(new URL('../public/data/net.json', import.meta.url))));
 
@@ -83,4 +84,12 @@ test('accuracy rules hold on simulated service: next stop, agreement, no jumps, 
 test('a skipped stop is named, and a dropped stop is never called skipped', () => {
   const net = load(), now = Date.parse('2026-12-21T12:00:00-05:00') / 1000; net.loadDay(now); const x = net.trips.find(t => t.p.route === 'Q' && t.t0 > now - 1500 && t.t0 < now - 1200), start = x.t0 - (now - 43200); let a = x.t0; const all = x.p.stops.map((i, k) => [net.stations[i].id + net.dir(x.p), a += k ? x.tm[k - 1] : 0, a - 25]), left = all.filter(s => s[1] > now), gone = left[3]; net.setLive({ at: now, trains: [{ id: 'z', r: 'Q', date: '20261221', start, run: true, stops: left.filter(s => s !== gone) }] });
   assert.deepEqual(net.trains.get('z').skips.map(i => net.stations[i].id), [gone[0].slice(0, 3)]);
+});
+test('stations show the lines that stop there at this hour', () => {
+  const net = load(), at = s => Date.parse(s) / 1000, P = n => net.places.find(p => p.name.startsWith(n)); const s = P('Sutphin Blvd-Archer');
+  assert.ok(!net.serving(s, at('2026-12-22T14:00:00-05:00')).now.includes('Z')); assert.equal(net.serving(s, at('2026-12-22T14:00:00-05:00')).later.find(l => l[0] === 'Z')[1], 'Rush hours'); assert.ok(net.serving(s, at('2026-12-22T08:00:00-05:00')).now.includes('Z'));
+  for (const p of net.places) for (const h of ['03', '08', '14', '22']) { const v = net.serving(p, at('2026-12-22T' + h + ':10:00-05:00')); assert.equal(v.now.length + v.later.length, p.routes.length); }
+});
+test('alerts rank by what they do to a rider', () => {
+  const o = [['No [G] trains between Court Sq and Bedford-Nostrand Avs', 0], ['[L] trains are delayed', 1], ['Northbound [F] trains skip York St', 2], ['[A] trains are running on the C line', 2], ['The elevator at 14 St is out of service', 4], ['The entrance at Broadway is closed', 4]]; for (const [t, n] of o) assert.equal(impact(t), n, t);
 });
