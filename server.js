@@ -5,12 +5,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handler } from './feed.js';
 import { alertsHandler } from './alerts.js';
-import { startRecorder, historyHandler } from './recorder.js';
+import { outagesHandler } from './outages.js';
+import { weatherHandler } from './weather.js';
+import { startRecorder, historyHandler, highlightsHandler } from './recorder.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public'), PORT = process.env.PORT || 3000, zipped = new Map();
 const TYPE = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json' };
+const API = { '/api/trains': handler, '/api/alerts': alertsHandler, '/api/outages': outagesHandler, '/api/weather': weatherHandler, '/api/history': historyHandler, '/api/highlights': highlightsHandler };
 http.createServer(async (req, res) => {
-  const p = new URL(req.url, 'http://x').pathname; if (p === '/api/trains') return handler(req, res); if (p === '/api/alerts') return alertsHandler(req, res); if (p === '/api/history') return historyHandler(req, res);
+  const p = new URL(req.url, 'http://x').pathname; const api = API[p]; if (api) return api(req, res);
   let f; try { f = path.join(ROOT, decodeURIComponent(p === '/' ? '/index.html' : p)); } catch { res.writeHead(400).end(); return; }
   if (!f.startsWith(ROOT + path.sep) || !TYPE[path.extname(f)]) { res.writeHead(404).end('Not found'); return; }
   try {

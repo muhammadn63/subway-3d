@@ -4,6 +4,7 @@ import { World, U, widen } from './world.js';
 import { Replay } from './replay.js';
 import { light } from './sky.js';
 import { TripUI } from './tripui.js';
+import { Extras } from './extras.js';
 
 const $ = id => document.getElementById(id), el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
 const still = matchMedia('(prefers-reduced-motion:reduce)').matches, clamp = (v, a, b) => v < a ? a : v > b ? b : v, FONT = '"Schibsted Grotesk","Helvetica Neue",Arial,sans-serif';
@@ -83,7 +84,7 @@ const clock = () => replay ? replay.t : now();
 const timetableOnly = () => !!replay && replay.src === 'timetable';
 
 /* ---------- a planned trip on the map ---------- */
-let trip = null, route = null, dim = 0; // route: what the chosen trip lights up
+let trip = null, extras = null, route = null, dim = 0; // route: what the chosen trip lights up
 function highlight(o, fit) {
   if (!o) { if (route) { route = null; world.route(null); } return; } const legs = o.legs.filter(l => !l.done), key = legs.map(l => l.id + l.on + l.off + Math.round(l.dFrom)).join(); if (!legs.length) { route = null; world.route(null); return; }
   if (route?.key !== key) { const places = new Map(), put = (p, word, r) => { const v = places.get(p) || places.set(p, { word, lines: [] }).get(p); if (!v.lines.includes(r)) v.lines.push(r); }; legs.forEach((l, i) => { put(l.board, i || o.now ? 'Change' : 'Start', baseOf(l.route)); put(l.alight, i === legs.length - 1 ? 'Arrive' : 'Change', baseOf(l.route)); }); route = { key, ids: new Set(legs.map(l => l.id)), places }; world.route(legs.map(l => ({ shape: net.shape(l.shape), from: l.dFrom, to: l.dTo, color: color(l.route) }))); }
@@ -142,12 +143,12 @@ function shortcuts() {
     if (e.metaKey || e.ctrlKey || e.altKey) return; const a = e.target, typing = a.matches?.('input:not([type=range]),textarea,select,[contenteditable]'), slider = a.matches?.('input[type=range]'), k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (k === 'Escape') { escape(); return; } if (typing) return;
     if (k.startsWith('Arrow')) { if (slider || a.closest?.('#trip,#find,#board,#full,#alerts,#info')) return; held.add(k); e.preventDefault(); return; }
-    const on = { '/': () => { if ($('find').hidden) openFind(); $('q').focus(); }, r: rideKey, d: cabKey, v: cabKey, u: () => setDig(!digTo), t: () => trip.shown ? trip.close() : trip.open(), m: () => replay ? closeTime() : openTime(), '+': () => zoom(.8), '=': () => zoom(.8), '-': () => zoom(1.25), q: () => turn(-30, 0), e: () => turn(30, 0), '?': () => toggle('info') }[k];
+    const on = { '/': () => { if ($('find').hidden) openFind(); $('q').focus(); }, r: rideKey, d: cabKey, v: cabKey, u: () => setDig(!digTo), t: () => trip.shown ? trip.close() : trip.open(), m: () => replay ? closeTime() : openTime(), '+': () => zoom(.8), '=': () => zoom(.8), '-': () => zoom(1.25), q: () => turn(-30, 0), e: () => turn(30, 0), '?': () => { toggle('info'); if (!$('info').hidden) $('keys').previousElementSibling.scrollIntoView(); } }[k];
     if (k === ' ' && replay && !a.closest?.('button')) { playPause(); e.preventDefault(); return; } if (on) { on(); e.preventDefault(); }
   });
   addEventListener('keyup', e => held.delete(e.key)); addEventListener('blur', () => held.clear());
 }
-function escape() { if (!$('find').hidden) { closeFind(); $('open').focus(); } else if (!$('info').hidden) $('info').hidden = true; else if (!$('alerts').hidden) $('alerts').hidden = true; else if (sel.cab) cab(false); else if (trip.shown) trip.close(); else if (!$('sheet').hidden) back(); else if (replay) closeTime(); }
+function escape() { if (!$('find').hidden) { closeFind(); $('open').focus(); } else if (SIDE.some(x => !$(x).hidden)) { for (const x of SIDE) $(x).hidden = true; } else if (!$('guide').hidden) extras.tip(9); else if (sel.cab) cab(false); else if (trip.shown) trip.close(); else if (!$('sheet').hidden) back(); else if (replay) closeTime(); }
 const centreTrain = () => sel.train || [...net.trains.values()].filter(shown).reduce((m, t) => { const d = Math.hypot(t.h.x - view.x, t.h.z - view.z); return !m || d < m[0] ? [d, t] : m; }, null)?.[1];
 function rideKey() { if (sel.cab) cab(false); const t = centreTrain(); if (!t) return; if (t !== sel.train) pickTrain(t); ride(); }
 function cabKey() { if (sel.cab) return cab(false); const t = centreTrain(); if (!t) return; if (t !== sel.train) pickTrain(t); cab(true); }
@@ -169,7 +170,7 @@ const over = (b, x, y, w, h) => x < b[2] && x + w > b[0] && y < b[3] && y + h > 
 const SPOTS = [[1, 0], [-1, 0], [0, -1], [0, 1], [.8, -.9], [-.8, -.9], [.8, .9], [-.8, .9]];
 function drawLabels(tnow, dt) {
   const g = O.g, N = dark(), D = sel.cab ? 60 : view.dist; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H); hits.length = 0; const taken = [[0, 0, W, 64]], trains = [], list = [];
-  for (const id of ['sheet', 'zoom', 'time', 'hud', 'legend', 'trip', 'tripbar', 'stale', 'alerts', 'info', 'toast']) if (!$(id).hidden) { const r = $(id).getBoundingClientRect(); taken.push([r.left, r.top, r.right, r.bottom]); }
+  for (const id of ['sheet', 'zoom', 'time', 'hud', 'legend', 'trip', 'tripbar', 'stale', 'alerts', 'info', 'menu', 'guide', 'toast']) if (!$(id).hidden) { const r = $(id).getBoundingClientRect(); taken.push([r.left, r.top, r.right, r.bottom]); }
   const dots = D > (sel.line ? 12000 : 7000), size = dots ? D > 20000 ? 6 : 8 : D < 2500 ? 22 : 18, up = Math.round(clamp(3600 / D, 0, 30));
   for (const t of net.trains.values()) {
     if (!shown(t) || route && !route.ids.has(t.id) && t !== sel.train || sel.cab && t === sel.train || buried(t) || sel.cab && veil > .5 && !ahead(t.h.x, t.h.z, t.h.raw)) continue; const h = t.h, f = t.f || 1, x = h.x - h.dz * h.w * f - h.dx * 4, z = h.z + h.dx * h.w * f - h.dz * 4, y = h.y + 4.2 * f, p = proj(x, y, z); if (!p || p[0] < -40 || p[0] > W + 40 || p[1] < -20 || p[1] > H + 40) continue;
@@ -264,7 +265,7 @@ function legend() { const rows = []; if (marked && !sel.cab) rows.push(['al', 'T
 function deselect() { sel.train = sel.place = null; sel.follow = sel.ride = false; if (sel.cab) cab(false); }
 function pickTrain(t, o = {}) { trip.tuck(); const cabOn = sel.cab; sel.train = t; sel.place = null; sel.follow = true; sel.ride = o.ride ?? false; sel.all = false; if (cabOn) { sel.cabNew = true; return paintHud(); } if (sel.line && !shown(t)) sel.line = null; world.trace(sel.line && t.shape, color(t.route)); if (sel.ride) sel.rel = Math.PI - .6; flyTo({ dist: o.dist ?? Math.min(view.dist, 420), pitch: o.pitch ?? clamp(view.pitch, .35, .75) }, 1400); open(); }
 function ride() { sel.follow = true; sel.ride = !sel.ride; if (sel.ride) { sel.rel = Math.PI - .5; flyTo({ dist: 105, pitch: sel.train.h.y > 4 ? .44 : .62 }, 1600); } paintSheet(); }
-function cab(on) { if (on === !!sel.cab) return; sel.cab = on; sel.look = sel.tilt = 0; sel.cabNew = true; $('hud').hidden = !on; $('sheet').hidden = on || !(sel.train || sel.place || sel.line); $('tip').hidden = true; if (on) { closeFind(); for (const id of ['info', 'alerts']) $(id).hidden = true; sel.follow = true; $('hx').focus({ preventScroll: true }); paintHud(); } else { if (sel.train) { sel.ride = true; sel.rel = Math.PI - .5; view.dist = 40; view.pitch = .25; flyTo({ dist: 115, pitch: .46 }, 1300); } paintSheet(true); } }
+function cab(on) { if (on === !!sel.cab) return; sel.cab = on; sel.look = sel.tilt = 0; sel.cabNew = true; $('hud').hidden = !on; $('sheet').hidden = on || !(sel.train || sel.place || sel.line); $('tip').hidden = true; if (on) { closeFind(); for (const id of SIDE) $(id).hidden = true; sel.follow = true; $('hx').focus({ preventScroll: true }); paintHud(); } else { if (sel.train) { sel.ride = true; sel.rel = Math.PI - .5; view.dist = 40; view.pitch = .25; flyTo({ dist: 115, pitch: .46 }, 1300); } paintSheet(true); } }
 function paintHud() { const t = sel.train; if (!t || !sel.cab) return; const s = net.stations[t.p.stops[t.nx]].name; $('hb').replaceChildren(bullet(t.route)); $('hs').textContent = (t.moving ? 'Next: ' : 'At ') + s; $('hi').textContent = (t.moving ? far(t.gap) + (t.A ? ' · ' + (net.due(t, t.nx, clock()) ? 'Due' : mins(net.eta(t, t.nx, clock()) - clock())) : '') : t.nx === t.p.stops.length - 1 ? 'End of the line' : 'Stopped') + ' · to ' + t.p.head; $('mph').textContent = Math.round((t.spd || 0) * 2.237); }
 function wholeLine(r, shape) { trip.tuck();
   sel.line = r; sel.follow = sel.ride = false; shape ||= net.shape((net.byRoute[r] || []).reduce((a, b) => b.stops.length > a.stops.length ? b : a).shape); world.trace(shape, color(r)); let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (let i = 0; i < shape.x.length; i++) { a = Math.min(a, shape.x[i]); b = Math.max(b, shape.x[i]); c = Math.min(c, shape.z[i]); d = Math.max(d, shape.z[i]); }
@@ -278,7 +279,7 @@ const at = t => { const { secs } = nyc(t), h = Math.floor(secs / 3600), m = Math
 let serveKey = ''; function others(later) { const m = new Map(); for (const [q, w] of later) (m.get(w) || m.set(w, []).get(w)).push(q); return [...m].map(([w, l]) => { const e = el('span', 'other'); e.append(w + ' ', ...l.map(bullet)); return e; }); }
 let headKey = '', healthAt = 0;
 function paintSheet(fresh) {
-  const t = sel.train, p = sel.place, tn = clock(); bunch.clear(); if ($('sheet').hidden) return; $('acts').hidden = !t; $('strip').hidden = !t || sel.all; $('full').hidden = !t || !sel.all; $('more').hidden = !t; $('board').hidden = !p; $('health').hidden = !(sel.line && !t && !p); if (!t) $('skip').hidden = true;
+  const t = sel.train, p = sel.place, tn = clock(); bunch.clear(); if ($('sheet').hidden) return; $('acts').hidden = !t; $('strip').hidden = !t || sel.all; $('full').hidden = !t || !sel.all; $('more').hidden = !t; $('board').hidden = !p; $('health').hidden = !(sel.line && !t && !p); extras.paintPlace(); if (!t) $('skip').hidden = true;
   if (t) {
     const c = color(t.route), k = t.id + t.p.head; $('sheet').style.setProperty('--r', c); if (fresh || headKey !== k) $('hd').replaceChildren(bullet(t.route), el('h2', '', 'to ' + t.p.head)); headKey = k;
     const end = t.nx === t.p.stops.length - 1; $('state').textContent = t.moving ? 'Moving · next stop ' + net.stations[t.p.stops[t.nx]].name : 'At ' + net.stations[t.p.stops[t.nx]].name + (end ? ' · end of the line' : '');
@@ -311,16 +312,17 @@ function paintHealth(r, tn, fresh) {
   }) : [])); 
 }
 /* find */
+const SIDE = ['info', 'alerts', 'menu']; // panels that share the right-hand side
 const closeFind = () => { $('find').hidden = true; $('open').setAttribute('aria-expanded', 'false'); };
-const toggle = id => { const h = $(id).hidden; closeFind(); if (W < 900) trip.tuck(); for (const x of ['info', 'alerts']) $(x).hidden = true; $(id).hidden = !h; };
-function openFind() { const f = $('find'); if (!f.hidden) return closeFind(); trip.tuck(); if (sel.cab) cab(false); f.hidden = false; $('loc').hidden = true; $('open').setAttribute('aria-expanded', 'true'); $('info').hidden = $('alerts').hidden = true; if (matchMedia('(hover:hover)').matches) $('q').focus(); results(); }
+const toggle = id => { const h = $(id).hidden; closeFind(); if (W < 900) trip.tuck(); for (const x of SIDE) $(x).hidden = true; $(id).hidden = !h; };
+function openFind() { const f = $('find'); if (!f.hidden) return closeFind(); trip.tuck(); if (sel.cab) cab(false); f.hidden = false; $('loc').hidden = true; $('open').setAttribute('aria-expanded', 'true'); for (const x of SIDE) $(x).hidden = true; if (matchMedia('(hover:hover)').matches) $('q').focus(); results(); }
 function search(raw) {
   const q = raw.trim().toLowerCase().replace(/\bstreet\b/g, 'st').replace(/\bavenue\b/g, 'av').replace(/(\d+)(st|nd|rd|th)\b/g, '$1'), words = q.split(/[\s-]+/).filter(Boolean);
   return words.length ? net.places.filter(p => { const n = (p.name + ' ' + p.members.map(m => m.name).join(' ')).toLowerCase(); return words.every(w => n.includes(w)); }).sort((a, b) => b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q) || b.routes.length - a.routes.length) : [...net.places].sort((a, b) => b.routes.length - a.routes.length);
 }
 const lineRow = p => { const s = el('span', 'bs'), v = net.serving(p, clock()); s.append(...(v.now.length ? v.now : p.routes).map(q => { const e = bullet(q); if (!v.now.length) e.classList.add('off'); return e; })); return s; };
 function results() {
-  const m = search($('q').value);
+  const m = search($('q').value), mine = $('q').value.trim() ? [] : extras.saved(); $('saved').hidden = !mine.length; $('saved').replaceChildren(...mine.map(({ label, place }) => { const b = el('button'), n = el('span', 'to'); n.append(label ? label + ' · ' : '★ ', nameOf(place)); b.append(n, lineRow(place)); b.onclick = () => { closeFind(); pickPlace(place); }; const li = el('li'); li.append(b); return li; }));
   $('res').replaceChildren(...(m.length ? m.slice(0, 40).map(p => { const li = el('li'), b = el('button'), s = lineRow(p); const n = el('span', 'to'); n.append(nameOf(p)); b.append(n, s); b.onclick = () => { closeFind(); pickPlace(p); }; li.append(b); return li; }) : [el('li', 'none', 'No station with that name.')]));
 }
 // the station closest to this device
@@ -350,10 +352,10 @@ function lighting(t, dt) {
 const SPEEDS = [1, 10, 60, 300];
 async function openTime() {
   if (replay) return; tape ||= new Replay(net); await tape.index(); if (replay) return; if (sel.cab) cab(false); trip.end(); deselect(); if (!sel.line) $('sheet').hidden = true; liveTrains = net.trains; replay = tape; const n = nyc(now()), rec = !!tape.info; replay.use(rec ? 'recorded' : 'timetable', rec ? Math.max(tape.info.first, tape.info.last - 3600) : n.midnight + 16 * 3600, n.midnight); replay.playing = true; replay.speed = rec && tape.info.last - tape.info.first < 900 ? 10 : 60;
-  if (hosted) useAlerts(); $('time').hidden = false; $('tm').setAttribute('aria-pressed', 'true'); paintTime(true); paintSheet(true);
+  if (hosted) useAlerts(); $('time').hidden = false; $('tm').setAttribute('aria-pressed', 'true'); paintTime(true); paintSheet(true); if (rec) extras.highlights();
 }
 function closeTime() { if (!replay) return; replay.playing = false; replay = null; deselect(); net.trains = new Map(); if (waitingFeed) net.feed = waitingFeed; net.reset(now()); if (waitingFeed) net.liveAt = waitingFeed.at; waitingFeed = null; lastRef = 0; if (hosted) useAlerts(); $('time').hidden = true; $('tm').setAttribute('aria-pressed', 'false'); if (sel.line) paintSheet(true); else $('sheet').hidden = true; lastUi = 0; }
-function source(s) { if (s === 'recorded' && !tape.info) return; const n = nyc(replay.t); deselect(); replay.use(s, replay.t, n.midnight); paintTime(true); paintSheet(true); if (!sel.line) $('sheet').hidden = true; }
+function source(s) { if (s === 'recorded' && !tape.info) return; const n = nyc(replay.t); deselect(); replay.use(s, replay.t, n.midnight); $('hl').hidden = true; if (s === 'recorded') extras.highlights(); paintTime(true); paintSheet(true); if (!sel.line) $('sheet').hidden = true; }
 function playPause() { if (replay.t >= replay.max) replay.t = replay.min; replay.playing = !replay.playing; paintTime(); }
 const stampOf = t => new Date(t * 1000).toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', minute: '2-digit' });
 function paintTime(fresh) {
@@ -365,7 +367,7 @@ function paintTime(fresh) {
 /* ---------- live feed ---------- */
 async function poll() {
   try {
-    const r = await fetch('api/trains', { cache: 'no-store' }); if (r.status === 404 || !(r.headers.get('content-type') || '').includes('json')) return; if (!hosted) { hosted = true; $('near').hidden = !navigator.geolocation; pollAlerts(); } const d = await r.json(); if (!r.ok || !d.trains?.length) throw 0;
+    const r = await fetch('api/trains', { cache: 'no-store' }); if (r.status === 404 || !(r.headers.get('content-type') || '').includes('json')) return; if (!hosted) { hosted = true; $('near').hidden = !navigator.geolocation; pollAlerts(); extras.pollOutages(); } const d = await r.json(); if (!r.ok || !d.trains?.length) throw 0;
     if (replay) waitingFeed = d; else { net.setLive(d); if (sel.train && !net.trains.has(sel.train.id)) { deselect(); $('sheet').hidden = !sel.line; begin(); } } setTimeout(poll, 15000);
   } catch { if (hosted) { if (!replay && net.liveTrips && now() - net.liveAt > 300) { net.liveTrips = null; net.trains.clear(); } setTimeout(poll, 20000); } }
 }
@@ -404,12 +406,13 @@ async function load(name) {
     renderer = new T.WebGLRenderer({ canvas: $('gl'), antialias: true, powerPreference: 'high-performance' }); renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFShadowMap;
     scene = new T.Scene(); scene.background = new T.Color(); scene.fog = new T.Fog(0, 1, 2); cam = new T.PerspectiveCamera(38, 1, 1, 1e5); sun = new T.DirectionalLight(); sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0004; hemi = new T.HemisphereLight(); scene.add(sun, sun.target, hemi);
     O.g = $('ov').getContext('2d'); world = new World(scene, city); world.platforms(net, consist); world.covers(net); makeCars(); size(); addEventListener('resize', size); controls($('gl')); shortcuts();
-    trip = new TripUI({ net, sel, $, el, bullet, color, clock, at, search, locate, highlight, toast, pickTrain, pickPlace, lines: lineRow, hosted: () => hosted, replaying: () => !!replay, live: closeTime, saved: () => [], clear: () => { closeFind(); if (sel.cab) cab(false); for (const id of ['info', 'alerts']) $(id).hidden = true; deselect(); $('sheet').hidden = true; if (sel.line) { sel.line = null; world.trace(null); } } });
+    trip = new TripUI({ net, sel, $, el, bullet, color, clock, at, search, locate, highlight, toast, pickTrain, pickPlace, lines: lineRow, hosted: () => hosted, replaying: () => !!replay, live: closeTime, saved: () => extras.saved(), clear: () => { closeFind(); if (sel.cab) cab(false); for (const id of SIDE) $(id).hidden = true; deselect(); $('sheet').hidden = true; if (sel.line) { sel.line = null; world.trace(null); } } });
+    extras = new Extras({ net, sel, view, $, el, bullet, badge, toast, pickTrain, pickPlace, wholeLine, flyTo, cab, setDig, dug: () => digTo, trip: () => trip, replaying: () => replay, openTime: async (src, t) => { if (!replay) await openTime(); if (replay && src && replay.src !== src) source(src); if (replay) { replay.t = clamp(t, replay.min, replay.max); replay.moved = true; } } });
     const on = (id, f) => $(id).onclick = f; on('open', openFind); on('tripb', () => trip.shown ? trip.close() : trip.open()); $('q').oninput = results; $('q').onkeydown = e => { if (e.key === 'Enter') $('res').querySelector('button')?.click(); }; on('near', nearMe); on('back', back); on('ride', ride); on('cab', () => cab(true)); on('hx', () => cab(false)); on('more', () => { sel.all = !sel.all; paintSheet(true); }); on('follow', () => { sel.follow = true; flyTo({}, 900); paintSheet(); });
     on('line', () => { const t = sel.train; if (sel.line) { sel.line = null; world.trace(null); pickTrain(t); } else { sel.fromLine = true; wholeLine(base(t.route), t.shape); } }); on('north', () => { if (sel.ride) { sel.ride = false; paintSheet(); } flyTo({ yaw: Math.PI / 2 }, 700); });
-    on('city', () => { closeFind(); if (sel.cab) cab(false); deselect(); sel.line = null; world.trace(null); $('sheet').hidden = true; flyTo({ x: -2600, z: -1500, dist: W < 720 ? 15000 : 11000, pitch: .78, yaw: Math.PI / 2 + .5 }, 2000); }); on('inf', () => toggle('info')); on('bell', () => toggle('alerts')); on('ix', () => $('info').hidden = true); on('ax', () => $('alerts').hidden = true);
+    on('city', () => { closeFind(); if (sel.cab) cab(false); deselect(); sel.line = null; world.trace(null); $('sheet').hidden = true; flyTo({ x: -2600, z: -1500, dist: W < 720 ? 15000 : 11000, pitch: .78, yaw: Math.PI / 2 + .5 }, 2000); }); on('inf', () => toggle('info')); on('bell', () => toggle('alerts')); on('moreb', () => toggle('menu')); on('mx', () => $('menu').hidden = true); on('ix', () => $('info').hidden = true); on('ax', () => $('alerts').hidden = true);
     on('dig', () => setDig(!digTo)); on('tm', () => replay ? closeTime() : openTime()); on('tx', closeTime); on('play', playPause); on('sp', () => { replay.speed = SPEEDS[(SPEEDS.indexOf(replay.speed) + 1) % SPEEDS.length]; paintTime(); }); on('rec', () => source('recorded')); on('sch', () => source('timetable')); $('ts').oninput = () => { replay.t = +$('ts').value; replay.moved = true; paintTime(); };
     $('lines').replaceChildren(...lineOrder.filter(r => net.byRoute[r]).map(r => { const b = el('button', SHUTTLE[r] ? 'wide' : ''); b.append(bullet(r)); if (SHUTTLE[r]) b.append(SHUTTLE[r]); b.dataset.r = r; b.title = lineName(r); b.setAttribute('aria-label', lineName(r)); b.onclick = () => { closeFind(); deselect(); wholeLine(r); }; return b; }));
-    document.fonts?.ready.then(() => { sprites.clear(); for (const p of net.places) p.tw = 0; }); window.APP = { T, get trip() { return trip; }, highlight, U, cam, scene, hits, get veil() { return veil; }, net, world, view, sel, step, size, pickTrain, pickPlace, wholeLine, flyTo, cab, setDig, openTime, closeTime, get replay() { return replay; }, set fakeAlerts(a) { alerts = a; hosted = true; useAlerts(); }, alertTrack, paintAlerts, paintSheet, paintHud, bullet, renderer }; lastRef = lastUi = 0; await poll(); requestAnimationFrame(frame); $('load').remove(); $('app').hidden = false;
+    document.fonts?.ready.then(() => { sprites.clear(); for (const p of net.places) p.tw = 0; }); window.APP = { T, get extras() { return extras; }, get trip() { return trip; }, highlight, U, cam, scene, hits, get veil() { return veil; }, net, world, view, sel, step, size, pickTrain, pickPlace, wholeLine, flyTo, cab, setDig, openTime, closeTime, get replay() { return replay; }, set fakeAlerts(a) { alerts = a; hosted = true; useAlerts(); }, alertTrack, paintAlerts, paintSheet, paintHud, bullet, renderer }; lastRef = lastUi = 0; await poll(); $('app').hidden = false; const linked = location.hash.includes('='); if (linked) started = true; requestAnimationFrame(frame); $('load').remove(); if (linked) { net.trains.size || net.refresh(now()); view.dist = 9000; await extras.openLink(); } else extras.welcome();
   } catch (e) { console.error(e); $('msg').textContent = /webgl|context/i.test(e.message) ? 'This browser can’t draw 3D graphics. Turn on hardware acceleration, or try another browser.' : 'The map didn’t load. Reload the page to try again.'; }
 })();
