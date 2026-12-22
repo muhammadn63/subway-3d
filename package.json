@@ -8,7 +8,8 @@
     "start": "node server.js",
     "test": "node --test test/app.test.js test/code.test.js test/trip.test.js test/extras.test.js test/life.test.js",
     "check": "node check-live.js",
-    "accuracy": "node test/run-sim.mjs new 30"
+    "accuracy": "node test/run-sim.mjs new 30",
+    "feeds": "node check-feeds.js"
   },
   "engines": {
     "node": ">=20"

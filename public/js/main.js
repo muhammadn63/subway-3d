@@ -410,7 +410,7 @@ function frame(ts) {
   const ms = last ? ts - last : 16, dt = Math.min(.1, ms / 1000); last = ts;
   if (ms > 3000 && !replay) { net.reset(now()); if (sel.train && !net.trains.has(sel.train.id)) deselect(); else if (sel.train) sel.train = net.trains.get(sel.train.id); } // back from another tab: go straight to the current positions
   // every 60 frames, trade sharpness for speed if this computer is struggling; stop if it isn't helping
-  if (!q.done && ms < 400 && ++q.n > 0) { q.t += ms; if (q.n === 60) { const avg = q.t / 60; if (q.was && avg > q.was * .92) { res = Math.min(1.5, res + .25); q.done = true; size(); } else if (avg > 21 && res > .8) { q.was = avg; res = Math.max(.75, res - .25); size(); } else q.was = 0; q.n = -10; q.t = 0; } }
+  if (!q.done && ms < 400 && ++q.n > 0) { q.t += ms; if (q.n === 60) { const avg = q.t / 60; if (q.was && avg > q.was * .92) { res = Math.min(1.5, res + .25); q.done = true; size(); } else if (avg > 21 && res > .8) { q.was = avg; res = Math.max(.75, res - .25); size(); } else q.was = 0; if (avg > 33 && res <= 1 && !extras.set.simple && !q.told) { q.told = true; toast('This is running slowly here. Turn on Simple graphics in the More menu.'); } q.n = -10; q.t = 0; } }
   step(ts, dt); if (!window.HOLD) requestAnimationFrame(frame);
 }
 function step(ts, dt, fixed, budget = 2) {
