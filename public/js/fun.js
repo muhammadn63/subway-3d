@@ -1,0 +1,34 @@
+// Photo mode, tour mode and the train race.
+export class Fun {
+  constructor(app) {
+    Object.assign(this, app); const { $ } = this; this.photo = this.tour = false; this.race = null; this.nextStop = 0;
+    $('phs').onclick = () => this.snap(); $('phx').onclick = () => this.setPhoto(false); $('rx').onclick = () => this.closeRace(); $('rq').oninput = () => this.pickStation(); $('tourx').onclick = () => this.setTour(false); addEventListener('pointerdown', e => { if (this.tour) this.setTour(false); }, true); addEventListener('keydown', () => { if (this.tour) this.setTour(false); }, true); addEventListener('wheel', () => { if (this.tour) this.setTour(false); }, { capture: true, passive: true });
+  }
+  /* photo */
+  setPhoto(on) { this.photo = on; document.body.classList.toggle('photo', on); this.$('ph').hidden = !on; if (on) { this.clear(); this.$('phs').focus({ preventScroll: true }); } }
+  snap() { this.draw(); this.$('gl').toBlob(b => { if (!b) return this.toast('The picture couldn’t be saved.'); const a = this.el('a'), d = new Date(this.clock() * 1000); a.href = URL.createObjectURL(b); a.download = 'subway-3d-' + d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) + '-' + d.toLocaleTimeString('en-GB', { timeZone: 'America/New_York' }).replace(/:/g, '') + '.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); this.toast('Picture saved to your downloads.'); }, 'image/png'); }
+  /* tour */
+  setTour(on) { if (on === this.tour) return; this.tour = on; document.body.classList.toggle('touring', on); this.$('tour').hidden = !on; this.nextStop = 0; this.seen = []; if (on) this.clear(); else { this.sel.follow = false; this.sel.train = null; } }
+  // trains worth looking at: out in the open, close behind another, or just setting off
+  pick() { const N = this.net, now = this.clock(), o = []; for (const t of N.trains.values()) { if (this.seen.includes(t.id) || t.s < t.L) continue; let v = Math.random() * 2, why = 'on its way to ' + N.stations[t.p.stops[t.nx]].name; if (t.h.y > 6) { v += 3; why = 'up on the viaduct'; } if (t.h.y > 18) { v += 3; why = 'high above the street'; } if (this.bunch.has(t.id)) { v += 2; why = 'close to the train ahead'; } if (t.moving && t.v > 14) v += 1; if (t.h.raw < -5) v -= 2.5; if (t.here) why = 'stopped at ' + N.stations[t.p.stops[t.nx]].name; o.push([v, t, why]); } void now; return o.sort((a, b) => b[0] - a[0])[0]; }
+  tick(ts, dt) {
+    if (this.tour) { if (this.sel.train && !this.still) this.view.yaw += dt * .045; if (ts > this.nextStop) { this.nextStop = ts + 14000; const p = this.pick(); if (p) { const t = p[1]; this.seen.push(t.id); if (this.seen.length > 40) this.seen.shift(); this.sel.train = t; this.sel.follow = true; this.sel.ride = false; this.flyTo({ dist: 120 + Math.random() * 160, pitch: .3 + Math.random() * .3, yaw: this.view.yaw + .6 }, 4200); this.$('tourt').replaceChildren(this.bullet(t.route), ' to ' + t.p.head + ', ' + p[2]); } } }
+    if (this.race?.a && ts - (this.rt || 0) > 500) { this.rt = ts; this.paintRace(); }
+  }
+  /* race */
+  openRace() { this.clear(); this.race = { place: null, a: null, b: null, done: null }; this.$('race').hidden = false; this.$('rq').value = ''; this.$('rq').hidden = false; this.pickStation(); this.$('rq').focus({ preventScroll: true }); }
+  closeRace() { this.race = null; this.$('race').hidden = true; }
+  row(cls, parts, f) { const b = this.el('button', cls); b.append(...parts); b.onclick = f; const li = this.el('li'); li.append(b); return li; }
+  pickStation() { const { $, el } = this, l = this.search($('rq').value).slice(0, 6); $('rt').textContent = 'Which station is the finish line?'; $('ro').replaceChildren(...l.map(p => this.row('rr', [el('span', 'to', p.name + (p.note ? ' (' + p.note + ')' : '')), this.lines(p)], () => { this.race.place = p; $('rq').hidden = true; this.pickTrains(); }))); }
+  pickTrains() {
+    const { $, el } = this, R = this.race, now = this.clock(), l = this.net.arrivals(R.place, now).filter(a => this.net.trains.has(a.id) && !a.here && a.at - now > 60).slice(0, 14); $('rt').textContent = l.length < 2 ? 'Not enough trains are heading to ' + R.place.name + ' right now. Pick another station.' : (R.a ? 'Now pick its rival.' : 'Pick the first train heading to ' + R.place.name + '.'); if (l.length < 2) { $('rq').hidden = false; $('rq').value = ''; $('ro').replaceChildren(); return; }
+    $('ro').replaceChildren(...l.filter(a => a.id !== R.a?.id).map(a => this.row('rr', [this.bullet(a.route), el('span', 'to', 'to ' + a.head), el('span', 'at', this.when(a, now))], () => { const t = this.net.trains.get(a.id), e = { id: a.id, route: a.route, head: a.head, t, from: this.left(t) }; if (!R.a) { R.a = e; this.pickTrains(); } else { R.b = e; this.pickPlace(R.place, 2600); this.paintRace(); } })));
+  }
+  left(t) { const ids = new Set(this.race.place.members.map(m => m.i)), k = t.p.stops.findIndex((s, i) => i >= t.nx && ids.has(s)); return k < 0 ? null : { m: Math.max(0, t.p.d[k] + t.L / 2 - t.s), here: k === t.nx && t.here, at: this.net.eta(t, k, this.clock()) }; }
+  paintRace() {
+    const { $, el } = this, R = this.race; if (!R.b) return; const now = this.clock(), far = m => m < 300 ? Math.round(m * 3.281 / 10) * 10 + ' ft' : (m / 1609).toFixed(1) + ' mi'; for (const e of [R.a, R.b]) { const t = this.net.trains.get(e.id), l = t && this.left(t); e.now = l; if (!e.end && (l?.here || !l && e.last && e.last.m < 250)) e.end = now; if (l) e.last = l; else if (!e.end) e.lost = true; }
+    const w = R.a.end && R.b.end ? R.a.end < R.b.end ? R.a : R.a.end > R.b.end ? R.b : null : R.a.end ? R.a : R.b.end ? R.b : undefined, gone = [R.a, R.b].find(e => e.lost); if (w !== undefined && R.done === null) { R.done = w || 'tie'; this.toast(w ? 'The ' + this.badge(w.route) + ' to ' + w.head + ' wins!' : 'It’s a tie!'); }
+    $('rt').textContent = R.done ? R.done === 'tie' ? 'A tie at ' + R.place.name + '!' : 'The ' + this.badge(R.done.route) + ' got to ' + R.place.name + ' first.' : gone ? 'The ' + this.badge(gone.route) + ' has left the live data, so this race can’t finish.' : 'First to ' + R.place.name + ' wins.';
+    $('ro').replaceChildren(...[R.a, R.b].map(e => { const li = el('li', 'lane'), top = el('span', 'o1'), bar = el('span', 'bar'), f = el('i'), p = e.end ? 1 : e.now ? Math.max(0, Math.min(1, 1 - e.now.m / Math.max(1, e.from.m))) : 0; f.style.width = p * 100 + '%'; f.style.background = this.color(e.route); bar.append(f); top.append(this.bullet(e.route), el('b', 'to', 'to ' + e.head), el('span', 'at', e.end ? 'Arrived' : e.now ? far(e.now.m) + ' to go' : '')); const b = el('button', 'lk', 'Watch'); b.onclick = () => { const t = this.net.trains.get(e.id); if (t) { this.pickTrain(t, { dist: 260 }); $('race').hidden = false; } }; li.append(top, bar, b); return li; }), this.row('lk', ['New race'], () => this.openRace()));
+  }
+}

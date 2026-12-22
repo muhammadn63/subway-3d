@@ -10,7 +10,7 @@ export const LOOK = {
 };
 const PAL = {}; for (const k in LOOK) { PAL[k] = {}; for (const n in LOOK[k]) if (!/I$|night/.test(n)) PAL[k][n] = new T.Color(LOOK[k][n]); }
 export const widen = d => Math.min(5, Math.max(1, d / 900)); // tracks and trains swell with distance so they stay visible
-export const U = { night: { value: 0 }, under: { value: 0 }, veil: { value: 0 }, wall: { value: new T.Color() }, roof: { value: new T.Color() }, sky: { value: new T.Color() }, eye: { value: new T.Vector3() }, aim: { value: new T.Vector4() } }; // aim.w = how wide a sightline to keep clear
+export const U = { night: { value: 0 }, under: { value: 0 }, veil: { value: 0 }, wall: { value: new T.Color() }, roof: { value: new T.Color() }, sky: { value: new T.Color() }, time: { value: 0 }, wet: { value: 0 }, white: { value: 0 }, eye: { value: new T.Vector3() }, aim: { value: new T.Vector4() } }; // aim.w = how wide a sightline to keep clear
 const ground = (order) => m => { m.renderOrder = order - 20; m.receiveShadow = true; m.frustumCulled = false; m.matrixAutoUpdate = false; return m; };
 
 const LEVEL = `uniform float uUnder; float lv(float y){ return y<0.?mix(min(0.,y+14.),y*${DEEP.toFixed(2)},uUnder):y; }`; // same rule as level() in net.js
@@ -57,13 +57,18 @@ function flat(polys, mat, order) {
   const g = new T.ShapeGeometry(polys.map(p => { const ring = r => { const o = []; for (let i = 0; i < r.length; i += 2) o.push(new T.Vector2(r[i], -r[i + 1])); return o; }; const s = new T.Shape(ring(p[0])); s.holes = p.slice(1).map(r => new T.Path(ring(r))); return s; }));
   const m = new T.Mesh(g, mat); g.rotateX(-Math.PI / 2); return ground(order)(m);
 }
+// ripples that catch the sky, and at night broken-up city light
+const SEA = `{ vec3 p3=vec3(vG.x,0.,vG.y), e=normalize(p3-cameraPosition); float k=1.-smoothstep(900.,5200.,distance(cameraPosition,p3)), t=uTime*.8; vec2 q=vG*.045;
+ vec2 g=vec2(cos(q.x*1.7+t)+cos(q.x*.9-q.y*1.3+t*1.4)*.8+cos((q.x+q.y)*3.1-t*2.)*.4, cos(q.y*1.9-t*1.1)+cos(q.y*1.1+q.x*.7+t)*.8+cos((q.x-q.y)*2.7+t*1.7)*.4)*.045*k;
+ vec3 nn=normalize(vec3(g.x,1.,g.y)), rr=reflect(e,nn); float fr=.05+.95*pow(1.-max(0.,dot(-e,nn)),4.); outgoingLight=mix(outgoingLight,uSky*(1.05+.4*rr.y),clamp(fr,0.,.6));
+ vec2 h=floor(vG/vec2(22.,22.)); float sp=step(.9,fract(sin(dot(h,vec2(12.9,78.2)))*43758.5)); outgoingLight+=vec3(1.,.8,.5)*uN*sp*k*fr*(.5+.5*sin(uTime*2.+h.x*3.+h.y))*.5; }`;
 const CH = 400;
 const rnd = s => () => (s = Math.imul(s ^ s >>> 15, 1 | s), s ^= s + Math.imul(s ^ s >>> 7, 61 | s), ((s ^ s >>> 14) >>> 0) / 4294967296);
 
 export class World {
   constructor(scene, city) {
-    this.scene = scene; const fl = (c, a = 23000, b = 34000, pale = 0) => { const m = new T.MeshLambertMaterial({ color: c, depthTest: false, depthWrite: false }); m.onBeforeCompile = s => { s.uniforms.uSky = U.sky; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vG;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vG=position.xz;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vG; uniform vec3 uSky;').replace('#include <opaque_fragment>', `outgoingLight=mix(outgoingLight,uSky,max(float(${pale}),smoothstep(float(${a}),float(${b}),length(vG*vec2(1.,.95)-vec2(-1500.,1500.)))));\n#include <opaque_fragment>`); }; m.customProgramCacheKey = () => 'flat' + a + pale; return m; }; // the map melts into the haze before its data runs out
-    const M = this.M = { water: fl(0, 17000, 27000), land: fl(0), near: fl(0, 11000, 19000, .35), park: fl(0) };
+    this.scene = scene; const fl = (c, a = 23000, b = 34000, pale = 0, sea = false) => { const m = new T.MeshLambertMaterial({ color: c, depthTest: false, depthWrite: false }); m.onBeforeCompile = s => { s.uniforms.uSky = U.sky; s.uniforms.uTime = U.time; s.uniforms.uN = U.night; s.uniforms.uWhite = U.white; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vG;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vG=position.xz;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vG; uniform vec3 uSky; uniform float uTime; uniform float uN; uniform float uWhite;').replace('#include <opaque_fragment>', `${sea ? SEA : 'outgoingLight=mix(outgoingLight,vec3(.80,.84,.90)*(1.-.75*uN),uWhite*.45);'}\noutgoingLight=mix(outgoingLight,uSky,max(float(${pale}),smoothstep(float(${a}),float(${b}),length(vG*vec2(1.,.95)-vec2(-1500.,1500.)))));\n#include <opaque_fragment>`); }; m.customProgramCacheKey = () => 'flat' + a + pale + sea; return m; }; // the map melts into the haze before its data runs out
+    const M = this.M = { water: fl(0, 17000, 27000, 0, true), land: fl(0), near: fl(0, 11000, 19000, .35), park: fl(0) };
     const w = new T.PlaneGeometry(240000, 240000); w.rotateX(-Math.PI / 2); const sea = ground(1)(new T.Mesh(w, M.water)), shore = flat(city.near, M.near, 2); sea.receiveShadow = shore.receiveShadow = false;
     scene.add(sea, shore, flat(city.land, M.land, 3), flat(city.parks, M.park, 4));
     const streets = city.streets.map(s => { const n = s.length / 2, x = new Float32Array(n), z = new Float32Array(n); let a = 0, b = 0; for (let i = 0; i < n; i++) { x[i] = a += s[2 * i]; z[i] = b += s[2 * i + 1]; } return { x, z, w: 8 }; });
@@ -147,7 +152,7 @@ export class World {
   // blend the palettes by weight, e.g. {dusk: .4, night: .6}
   tint(mix) {
     const C = this.mixC ||= {}, one = (n, key) => { const c = C[n] ||= new T.Color(); let r = 0, g = 0, b = 0; for (const k in mix) if (mix[k] > 0) { const q = PAL[k][key || n], w = mix[k]; r += q.r * w; g += q.g * w; b += q.b * w; } return c.setRGB(r, g, b, T.LinearSRGBColorSpace); }, M = this.M;
-    for (const n of ['water', 'land', 'near', 'park', 'street', 'line', 'bed', 'steel']) M[n].color.copy(one(n)); M.deck.color.copy(C.bed); M.lid?.color.copy(C.bed); M.deck.userData.edge.value.copy(C.line); M.curb.color.copy(C.bed).multiplyScalar(1.25); if (M.plat) M.plat.color.copy(C.steel).lerp(C.line, .35); U.wall.value.copy(one('wall')); U.roof.value.copy(one('roof'));
+    for (const n of ['water', 'land', 'near', 'park', 'street', 'line', 'bed', 'steel']) M[n].color.copy(one(n)); M.deck.color.copy(C.bed); M.lid?.color.copy(C.bed); M.deck.userData.edge.value.copy(C.line); M.curb.color.copy(C.bed).multiplyScalar(1.25); if (M.plat) M.plat.color.copy(C.steel).lerp(C.line, .35); U.wall.value.copy(one('wall')); U.roof.value.copy(one('roof')); if (this.snow) U.roof.value.lerp(this.white ||= new T.Color(.82, .86, .92), this.snow * .6 * (1 - .7 * (mix.night || 0))); U.white.value = this.snow || 0;
     const num = n => { let v = 0; for (const k in mix) v += LOOK[k][n] * mix[k]; return v; }; U.night.value = num('night');
     U.sky.value.copy(one('sky')); return { sky: one('sky'), sun: one('sun'), hemiA: one('hemiA'), hemiB: one('hemiB'), sunI: num('sunI'), hemiI: num('hemiI'), night: U.night.value };
   }

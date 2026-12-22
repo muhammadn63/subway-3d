@@ -5,9 +5,12 @@
 - Phase 2, interface fixes.
 - Phase 3, trip planner.
 - Phase 4, everyday features.
+- Phase 5, trains that feel alive.
+- Phase 6, a better city.
+- Phase 7, fun.
 
 ## Left
-- Phase 5 trains that feel alive, 6 a better city, 7 fun, 8 speed and final check.
+- Phase 8 speed and final check.
 
 ## Known problems
 - Not yet tested on the real MTA feed: run `npm run check`.
