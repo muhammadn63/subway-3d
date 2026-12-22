@@ -1,10 +1,11 @@
 import * as T from './three.min.js';
-import { Net, nyc, badge, consist, level, baseOf } from './net.js';
+import { Net, nyc, badge, consist, level, baseOf, whatRuns } from './net.js';
 import { World, U, widen } from './world.js';
 import { Replay } from './replay.js';
 import { light } from './sky.js';
 import { TripUI } from './tripui.js';
 import { Extras } from './extras.js';
+import { says, Voice, Sound, Signals, Stops, trainNote } from './life.js';
 
 const $ = id => document.getElementById(id), el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
 const still = matchMedia('(prefers-reduced-motion:reduce)').matches, clamp = (v, a, b) => v < a ? a : v > b ? b : v, FONT = '"Schibsted Grotesk","Helvetica Neue",Arial,sans-serif';
@@ -24,28 +25,35 @@ const SHUTTLE = { GS: '42 St', FS: 'Franklin Av', H: 'Rockaway' }; // three diff
 const lineName = r => SHUTTLE[r] ? SHUTTLE[r] + ' Shuttle' : net.routes[r][2];
 const nameOf = p => { const f = document.createDocumentFragment(); f.append(p.name); if (p.note) f.append(el('small', 'note', p.note)); return f; };
 /* ---------- train cars: one shape, tinted by route ---------- */
+const night = { value: 0 }, MAXC = 9000; let aux = null; // for each car: doors open, braking, model look, place in the train (1 front, 2 rear, 3 both)
 function carShape() {
-  const p = [], n = [], t = [], g = []; const V = (a, b) => [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-  const quad = (a, b, c, d, tint, glow = 0) => { const u = V(a, b), v = V(a, d), k = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(...k) || 1; for (const q of [a, b, c, a, c, d]) { p.push(...q); n.push(k[0] / l, k[1] / l, k[2] / l); t.push(...tint); g.push(glow); } };
-  const E = .474, PAINT = [0, 0, 0, 0], SIDE = [.80, .70, .58, .3], SILVER = [.62, .62, .60, .92], GLASS = [.10, .115, .125, .9], DOOR = [.45, .45, .43, .88], DARK = [.03, .032, .035, 1];
+  const p = [], n = [], t = [], g = [], part = []; let now = [0, 0]; const V = (a, b) => [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const quad = (a, b, c, d, tint, glow = 0) => { const u = V(a, b), v = V(a, d), k = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(...k) || 1; for (const q of [a, b, c, a, c, d]) { p.push(...q); n.push(k[0] / l, k[1] / l, k[2] / l); t.push(...tint); g.push(glow); part.push(...now); } };
+  const E = .474, PAINT = [0, 0, 0, 0], SIDE = [.80, .70, .58, .3], ROOM = [.86, .80, .66, 1], SILVER = [.62, .62, .60, .92], GLASS = [.10, .115, .125, .9], DOOR = [.45, .45, .43, .88], DARK = [.03, .032, .035, 1];
   const strip = (x0, x1, prof, tints, glow) => { for (const s of [1, -1]) for (let i = 0; i + 1 < prof.length; i++) { const [z0, y0] = prof[i], [z1, y1] = prof[i + 1], A = [x0, y0, z0 * s], B = [x1, y0, z0 * s], C = [x1, y1, z1 * s], D = [x0, y1, z1 * s]; s > 0 ? quad(A, B, C, D, tints[i], glow?.[i]) : quad(B, A, D, C, tints[i], glow?.[i]); } };
   strip(-E, E, [[1.2, .25], [1.2, .95], [1.5, .95], [1.53, 1.6]], [DARK, DARK, SIDE]);
-  strip(-E, E, [[1.53, 2.65], [1.5, 2.95], [1.36, 3.3], [1.0, 3.55], [0, 3.68]], [SILVER, PAINT, PAINT, PAINT]);
+  now = [0, 1]; strip(-E, E, [[1.53, 2.65], [1.5, 2.95], [1.36, 3.3], [1.0, 3.55], [0, 3.68]], [SILVER, PAINT, PAINT, PAINT]); now = [0, 0]; // bare metal up close, line color from far away
+  for (const c of [-.245, .245]) strip(c - .05, c + .05, [[1.545, 2.68], [1.535, 2.93]], [PAINT], [1.05]); // line-color signs above the windows
   const cut = [-E]; for (const d of [-.36, -.13, .13, .36]) cut.push(d - .033, d - .004, d + .004, d + .033); cut.push(E);
-  for (let i = 0; i + 1 < cut.length; i++) { const k = (i - 1) % 4, door = i > 0 && i < cut.length - 2 && k < 3, seam = door && k === 1; strip(cut[i], cut[i + 1], [[1.535, 1.6], [1.53, 2.65]], [seam ? SILVER : door ? DOOR : GLASS], [seam ? 0 : door ? .35 : 1]); }
+  for (let i = 0; i + 1 < cut.length; i++) { // windows, and at each doorway two leaves that slide apart over a lit doorway
+    const k = (i - 1) % 4, door = i > 0 && i < cut.length - 2 && k < 3; if (!door) { strip(cut[i], cut[i + 1], [[1.535, 1.6], [1.53, 2.65]], [GLASS], [1]); continue; } if (k !== 1) continue; const a = cut[i - 1], b = cut[i + 2], m = (a + b) / 2; strip(a, b, [[1.522, .95], [1.522, 2.6]], [ROOM], [1.2]);
+    for (const [x0, x1, d] of [[a, m - .0006, -1], [m + .0006, b, 1]]) { now = [d, 0]; const w = (x1 - x0) * .22; strip(x0, x1, [[1.55, .95], [1.55, 1.6]], [DOOR], [0]); strip(x0, x0 + w, [[1.55, 1.6], [1.548, 2.6]], [DOOR], [0]); strip(x1 - w, x1, [[1.55, 1.6], [1.548, 2.6]], [DOOR], [0]); strip(x0 + w, x1 - w, [[1.549, 1.6], [1.547, 2.6]], [GLASS], [.6]); now = [0, 0]; }
+  }
   for (const s of [1, -1]) { // cab ends and gangways
     const f = (z0, y0, z1, y1, c, gl, e = E) => { const a = [e * s, y0, z0], b = [e * s, y0, z1], d = [e * s, y1, z1], h = [e * s, y1, z0]; s > 0 ? quad(b, a, h, d, c, gl) : quad(a, b, d, h, c, gl); };
-    f(-1.5, .95, 1.5, 2.95, PAINT, 0); f(-1.36, 2.95, 1.36, 3.3, PAINT, 0); f(-1.0, 3.3, 1.0, 3.55, PAINT, 0); f(-1.25, 1.75, 1.25, 2.85, GLASS, .5, E + .001); f(-1.25, 1.1, -.85, 1.35, [1, .97, .85, 1], 2, E + .001); f(.85, 1.1, 1.25, 1.35, [1, .97, .85, 1], 2, E + .001);
+    now = [0, 2]; f(-1.5, .95, 1.5, 2.95, PAINT, 0); f(-1.36, 2.95, 1.36, 3.3, PAINT, 0); f(-1.0, 3.3, 1.0, 3.55, PAINT, 0); now = [0, 0]; f(-1.25, 1.75, -.42, 2.6, GLASS, .5, E + .001); f(.42, 1.75, 1.25, 2.6, GLASS, .5, E + .001); f(-.34, 1.5, .34, 2.6, GLASS, .3, E + .001); f(-.55, 2.72, .55, 3.12, PAINT, 1.05, E + .0015); now = [0, s > 0 ? 3 : 4]; f(-1.25, 1.1, -.85, 1.35, [1, .97, .85, 1], 2, E + .001); f(.85, 1.1, 1.25, 1.35, [1, .97, .85, 1], 2, E + .001); now = [0, 0];
     strip(s > 0 ? E : -.5, s > 0 ? .5 : -E, [[1.2, .7], [1.24, 2.9], [.95, 3.3], [0, 3.42]], [DARK, DARK, DARK]);
   }
-  const G = new T.BufferGeometry(); G.setAttribute('position', new T.BufferAttribute(Float32Array.from(p), 3)); G.setAttribute('normal', new T.BufferAttribute(Float32Array.from(n), 3)); G.setAttribute('tint', new T.BufferAttribute(Float32Array.from(t), 4)); G.setAttribute('glow', new T.BufferAttribute(Float32Array.from(g), 1)); return G;
+  const G = new T.BufferGeometry(); G.setAttribute('position', new T.BufferAttribute(Float32Array.from(p), 3)); G.setAttribute('normal', new T.BufferAttribute(Float32Array.from(n), 3)); G.setAttribute('tint', new T.BufferAttribute(Float32Array.from(t), 4)); G.setAttribute('glow', new T.BufferAttribute(Float32Array.from(g), 1)); G.setAttribute('part', new T.BufferAttribute(Float32Array.from(part), 2)); G.setAttribute('aux', aux = new T.InstancedBufferAttribute(new Float32Array(MAXC * 4), 4)); aux.setUsage(T.DynamicDrawUsage); return G;
 }
-const night = { value: 0 }, MAXC = 9000;
 function makeCars() {
   const m = new T.MeshLambertMaterial();
   m.onBeforeCompile = s => {
-    s.uniforms.uN = night; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 tint; attribute float glow; varying vec4 vT; varying float vGl;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vT=tint; vGl=glow;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uN; varying vec4 vT; varying float vGl;').replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb=mix(diffuseColor.rgb,vT.rgb,vT.a);').replace('#include <opaque_fragment>', 'outgoingLight+=vec3(1.,.86,.6)*(uN*min(vGl,1.)*.8+max(0.,vGl-1.)*(.4+.9*uN))+diffuseColor.rgb*(1.-vT.a)*(.12+.3*uN);\n#include <opaque_fragment>');
+    s.uniforms.uN = night; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 tint; attribute float glow; attribute vec2 part; attribute vec4 aux; varying vec4 vT; varying float vGl;').replace('#include <begin_vertex>', `#include <begin_vertex>
+ vT=tint; vGl=glow; transformed.x+=part.x*aux.x*.029; float cd=distance(cameraPosition,instanceMatrix[3].xyz), nr=1.-smoothstep(170.,420.,cd);
+ if(part.y>.5&&part.y<2.5){ vec3 metal=part.y>1.5&&aux.z<.5?vec3(.085,.09,.10):vec3(.63,.65,.67); vT=mix(vT,vec4(metal,.94),nr); }
+ if(part.y>2.5){ bool head=part.y<3.5; bool lit=head?(aux.w==1.||aux.w==3.):(aux.w>1.5); vT=!lit?vec4(.12,.12,.13,1.):head?tint:vec4(1.,.07,.04,1.); vGl=!lit?0.:head?2.:.0; if(lit&&!head) vGl=-(.55+aux.y*1.6); }`);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uN; varying vec4 vT; varying float vGl;').replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb=mix(diffuseColor.rgb,vT.rgb,vT.a);').replace('#include <opaque_fragment>', 'outgoingLight+=vec3(1.,.86,.6)*(uN*clamp(vGl,0.,1.)*.8+max(0.,vGl-1.)*(.4+.9*uN))+vec3(1.,.05,.02)*max(0.,-vGl)+diffuseColor.rgb*(1.-vT.a)*(.12+.3*uN);\n#include <opaque_fragment>');
   };
   cars = new T.InstancedMesh(carShape(), m, MAXC); cars.setColorAt(0, new T.Color()); cars.instanceMatrix.setUsage(T.DynamicDrawUsage); cars.instanceColor.setUsage(T.DynamicDrawUsage); cars.castShadow = cars.receiveShadow = true; cars.frustumCulled = false; scene.add(cars);
   const lm = new T.MeshLambertMaterial(); blocks = new T.InstancedMesh(new T.BoxGeometry(.96, 2.7, 3).translate(0, 2.3, 0), lm, MAXC); blocks.setColorAt(0, new T.Color()); blocks.instanceMatrix.setUsage(T.DynamicDrawUsage); blocks.frustumCulled = false; scene.add(blocks);
@@ -58,23 +66,29 @@ const buried = t => sel.cab && veil < .5 && t.h.raw < -5; // in a tunnel, while 
 const P0 = { k: 0 }, P1 = { k: 0 }, cache = new Map();
 const rgb = r => { let c = cache.get(r); if (!c) { const k = new T.Color(color(r)); cache.set(r, c = [k.r, k.g, k.b]); } return c; };
 const shown = t => !sel.line || t.route === sel.line || t.route[0] === sel.line[0] && t.route.length > 1 && t.route.endsWith('X') || t === sel.train;
-function drawCars() {
+function drawCars(tnow, step1) {
   const cp = cam.position, cnt = [0, 0], sets = [cars, blocks], G = glow.instanceMatrix.array; let lamps = 0;
   for (const t of net.trains.values()) {
     const h = t.h, away = Math.hypot(h.x - cp.x, h.y - cp.y, h.z - cp.z), f = t.f = widen(away), mine = !route || route.ids.has(t.id), c0 = rgb(t.route), c = route ? mine ? [c0[0] * 1.9 + .1, c0[1] * 1.9 + .1, c0[2] * 1.9 + .1] : [.3, .31, .33] : c0; if (!shown(t) || buried(t)) continue;
     if (Math.hypot(h.x - view.x, h.z - view.z) > 700) { let on = false; for (const k of [0, .5, 1]) { P1.k = 0; net.at(t.shape, t.s - t.L * k, P1); const p = proj(P1.x, P1.y, P1.z); if (p && p[0] > -W * .3 && p[0] < W * 1.3 && p[1] > -H * .3 && p[1] < H * 1.3) { on = true; break; } } if (!on) continue; }
+    { const go = t.here && tnow - t.since > 1.2 && !(t.A && t.nx < t.p.stops.length - 1 && t.A[t.nx] - tnow < 1.5 && tnow - t.since > 7) ? 1 : 0, d = t.door || 0; t.door = clamp(d + Math.sign(go - d) * Math.min(Math.abs(go - d), step1 * 1.1), 0, 1); } // doors slide over about a second
     const S = away > 2200 ? 1 : 0, M = sets[S].instanceMatrix.array, C = sets[S].instanceColor.array; let n = cnt[S], q = t.s; P0.k = h.k; net.at(t.shape, q, P0);
     let ax = P0.x - P0.dz * P0.w * f, ay = P0.y, az = P0.z + P0.dx * P0.w * f;
     if (glow.visible && away < 2600 && lamps < 700) { const o = lamps++ * 16; G[o] = P0.dx; G[o + 1] = 0; G[o + 2] = P0.dz; G[o + 3] = 0; G[o + 4] = 0; G[o + 5] = 1; G[o + 6] = 0; G[o + 7] = 0; G[o + 8] = -P0.dz * f; G[o + 9] = 0; G[o + 10] = P0.dx * f; G[o + 11] = 0; G[o + 12] = ax; G[o + 13] = ay; G[o + 14] = az; G[o + 15] = 1; }
     for (let i = 0; i < t.n && n < MAXC; i++) {
       q -= t.len; P1.k = P0.k; net.at(t.shape, q, P1); const bx = P1.x - P1.dz * P1.w * f, by = P1.y, bz = P1.z + P1.dx * P1.w * f, dx = ax - bx, dy = ay - by, dz = az - bz, L = Math.hypot(dx, dy, dz) || 1, l2 = Math.hypot(dx, dz) || 1, o = n * 16;
       M[o] = dx; M[o + 1] = dy; M[o + 2] = dz; M[o + 3] = 0; M[o + 4] = -dx * dy / (L * l2) * f; M[o + 5] = l2 / L * f; M[o + 6] = -dz * dy / (L * l2) * f; M[o + 7] = 0; M[o + 8] = -dz / l2 * f; M[o + 9] = 0; M[o + 10] = dx / l2 * f; M[o + 11] = 0; M[o + 12] = (ax + bx) / 2; M[o + 13] = (ay + by) / 2 + .1; M[o + 14] = (az + bz) / 2; M[o + 15] = 1;
-      C[n * 3] = c[0]; C[n * 3 + 1] = c[1]; C[n * 3 + 2] = c[2]; n++; ax = bx; ay = by; az = bz; P0.k = P1.k;
+      C[n * 3] = c[0]; C[n * 3 + 1] = c[1]; C[n * 3 + 2] = c[2]; if (!S) { const o = n * 4, X = aux.array; X[o] = t.door || 0; X[o + 1] = t.braking || t.here ? 1 : 0; X[o + 2] = t.old ??= whatRuns(t.route).old ? 1 : 0; X[o + 3] = (i === 0 ? 1 : 0) + (i === t.n - 1 ? 2 : 0); } n++; ax = bx; ay = by; az = bz; P0.k = P1.k;
     }
     cnt[S] = n;
   }
-  glow.count = lamps; glow.instanceMatrix.needsUpdate = true;
+  aux.needsUpdate = true; glow.count = lamps; glow.instanceMatrix.needsUpdate = true;
   sets.forEach((m, i) => { m.count = cnt[i]; m.visible = cnt[i] > 0; m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true; });
+}
+
+let voice, sound, signals, stops;
+function life(ts, tn) {
+  const near = sel.cab ? 200 : view.dist, still_ = sel.cab ? sel.train.h : view, plain = extras.set.simple; signals.tick(ts, still_.x, still_.z, near, !plain && (!replay || replay.src !== 'recorded')); stops.tick(still_.x, still_.z, near, !plain, net.under); sound.tick(cam.position, !!replay && replay.speed > 1);
 }
 
 /* ---------- time: now, or wherever the time machine is ---------- */
@@ -259,7 +273,7 @@ function useAlerts() {
 let whyKey = '';
 function paintWhy(list) { const k = list.map(a => a.id).join() + (sel.train?.id || sel.place?.key || sel.line); if (k === whyKey) return; whyKey = k; $('why').replaceChildren(...list.slice(0, 4).map(a => alertRow(a))); $('why').hidden = !list.length; }
 
-function legend() { const rows = []; if (marked && !sel.cab) rows.push(['al', 'Track with a service alert']); if (bunch.size) rows.push(['bu', 'Trains too close together']); const k = rows.join(); if (k === legend.k) return; legend.k = k; $('legend').replaceChildren(...rows.map(([c, t]) => { const e = el(c === 'al' ? 'button' : 'div', 'row'); e.append(el('i', c), t); if (c === 'al') e.onclick = () => toggle('alerts'); return e; })); $('legend').hidden = !rows.length; }
+function legend() { const rows = []; if (marked && !sel.cab) rows.push(['al', 'Track with a service alert']); if (bunch.size) rows.push(['bu', 'Trains too close together']); if (signals.shown) rows.push(['sg', 'Signals are simulated']); const k = rows.join(); if (k === legend.k) return; legend.k = k; $('legend').replaceChildren(...rows.map(([c, t]) => { const e = el(c === 'al' ? 'button' : 'div', 'row'); e.append(el('i', c), t); if (c === 'al') e.onclick = () => toggle('alerts'); return e; })); $('legend').hidden = !rows.length; }
 
 /* ---------- panels ---------- */
 function deselect() { sel.train = sel.place = null; sel.follow = sel.ride = false; if (sel.cab) cab(false); }
@@ -280,6 +294,7 @@ let serveKey = ''; function others(later) { const m = new Map(); for (const [q, 
 let headKey = '', healthAt = 0;
 function paintSheet(fresh) {
   const t = sel.train, p = sel.place, tn = clock(); bunch.clear(); if ($('sheet').hidden) return; $('acts').hidden = !t; $('strip').hidden = !t || sel.all; $('full').hidden = !t || !sel.all; $('more').hidden = !t; $('board').hidden = !p; $('health').hidden = !(sel.line && !t && !p); extras.paintPlace(); if (!t) $('skip').hidden = true;
+  $('says').hidden = $('kind').hidden = !t; if (t && (fresh || sel.saidBy !== t.id)) { sel.saidBy = t.id; sel.said = performance.now(); $('says').textContent = says(net, t, tn, { recorded: replay?.src === 'recorded' }); $('kind').textContent = trainNote(t.route); }
   if (t) {
     const c = color(t.route), k = t.id + t.p.head; $('sheet').style.setProperty('--r', c); if (fresh || headKey !== k) $('hd').replaceChildren(bullet(t.route), el('h2', '', 'to ' + t.p.head)); headKey = k;
     const end = t.nx === t.p.stops.length - 1; $('state').textContent = t.moving ? 'Moving · next stop ' + net.stations[t.p.stops[t.nx]].name : 'At ' + net.stations[t.p.stops[t.nx]].name + (end ? ' · end of the line' : '');
@@ -393,9 +408,9 @@ function step(ts, dt, fixed, budget = 2) {
   if (sel.train) sel.train.spd = (sel.train.spd || 0) + ((sel.train.v || 0) - (sel.train.spd || 0)) * Math.min(1, dt * 4);
   if (!started && !replay && net.trains.size) { started = true; begin(); }
   if (sel.train && !net.trains.has(sel.train.id)) { deselect(); if (!sel.line) $('sheet').hidden = true; else paintSheet(true); }
-  lighting(tn, dt); moveCam(ts, dt); world.update(view.x, view.z, -Math.cos(view.yaw), -Math.sin(view.yaw), sel.cab ? 560 : view.dist, budget); drawCars(); renderer.render(scene, cam); drawLabels(tn, dt); $('ndl').style.transform = `rotate(${-(view.yaw * 180 / Math.PI + 90) + 180}deg)`;
-  if (ts - lastHud > 200) { lastHud = ts; if (sel.cab) paintHud(); if (replay) paintTime(); if (sel.train && sel.train.p.stops[sel.train.nx] !== sel.shownNx) { sel.shownNx = sel.train.p.stops[sel.train.nx]; paintSheet(); } }
-  if (ts - lastUi > (replay ? 400 : 1000) || !lastUi) { lastUi = ts; $('clock').firstChild.textContent = at(tn); $('ap').textContent = nyc(tn).secs < 43200 ? 'AM' : 'PM'; const age = Math.round(tn - net.liveAt), L = !!net.liveTrips, old = !replay && hosted && (!L || age > 90); $('stale').hidden = !old || sel.cab; if (old) $('stale').textContent = L ? 'Live data is ' + Math.round(age / 60) + (age < 90 * 1.34 ? ' minute' : ' minutes') + ' old. Trains may not be where they’re drawn.' : 'Live data is missing. Showing where the timetable says trains should be.'; $('st').className = replay ? 'past' : L ? age > 90 ? 'late' : 'live' : hosted ? 'late' : ''; $('stt').textContent = replay ? replay.src === 'recorded' ? loading() ? 'Loading replay' : 'Replay' : 'Timetable replay' : L ? W < 560 ? 'Live' : 'Live · ' + (age < 120 ? age + ' s' : Math.round(age / 60) + ' min') + ' ago' : hosted ? 'No live data' : 'Timetable'; { const k = Math.floor(tn / 3600); if (k !== shownHour) { shownHour = k; for (const p of net.places) p.show = net.serving(p, tn).now; } } $('cnt').textContent = loading() ? '' : net.trains.size + ' trains'; legend(); paintSheet(); if (!replay) trip.tick(ts); } if (hovPlace && ts - lastTip > 250) { lastTip = ts; const h = mouse && hit(mouse[0], mouse[1]); if (h?.place === hovPlace) paintTip(); else { hovPlace = null; $('tip').hidden = true; } }
+  lighting(tn, dt); moveCam(ts, dt); world.update(view.x, view.z, -Math.cos(view.yaw), -Math.sin(view.yaw), sel.cab ? 560 : view.dist, budget); drawCars(tn, dt); life(ts, tn); renderer.render(scene, cam); drawLabels(tn, dt); $('ndl').style.transform = `rotate(${-(view.yaw * 180 / Math.PI + 90) + 180}deg)`;
+  if (ts - lastHud > 200) { lastHud = ts; voice.tick(tn); if (sel.cab) paintHud(); if (replay) paintTime(); if (sel.train && sel.train.p.stops[sel.train.nx] !== sel.shownNx) { sel.shownNx = sel.train.p.stops[sel.train.nx]; paintSheet(); } }
+  if (ts - lastUi > (replay ? 400 : 1000) || !lastUi) { lastUi = ts; $('clock').firstChild.textContent = at(tn); $('ap').textContent = nyc(tn).secs < 43200 ? 'AM' : 'PM'; const age = Math.round(tn - net.liveAt), L = !!net.liveTrips, old = !replay && hosted && (!L || age > 90); $('stale').hidden = !old || sel.cab; if (old) $('stale').textContent = L ? 'Live data is ' + Math.round(age / 60) + (age < 90 * 1.34 ? ' minute' : ' minutes') + ' old. Trains may not be where they’re drawn.' : 'Live data is missing. Showing where the timetable says trains should be.'; $('st').className = replay ? 'past' : L ? age > 90 ? 'late' : 'live' : hosted ? 'late' : ''; $('stt').textContent = replay ? replay.src === 'recorded' ? loading() ? 'Loading replay' : 'Replay' : 'Timetable replay' : L ? W < 560 ? 'Live' : 'Live · ' + (age < 120 ? age + ' s' : Math.round(age / 60) + ' min') + ' ago' : hosted ? 'No live data' : 'Timetable'; { const k = Math.floor(tn / 3600); if (k !== shownHour) { shownHour = k; for (const p of net.places) p.show = net.serving(p, tn).now; } } $('cnt').textContent = loading() ? '' : net.trains.size + ' trains'; legend(); paintSheet(); if (sel.train && ts - sel.said > 9000) { sel.said = ts; $('says').textContent = says(net, sel.train, tn, { recorded: replay?.src === 'recorded' }); } if (!replay) trip.tick(ts); } if (hovPlace && ts - lastTip > 250) { lastTip = ts; const h = mouse && hit(mouse[0], mouse[1]); if (h?.place === hovPlace) paintTip(); else { hovPlace = null; $('tip').hidden = true; } }
 }
 async function load(name) {
   const r = await fetch('data/' + name + '.json'); if (!r.ok) throw Error(name); const rd = r.body.getReader(), parts = []; for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); load.n = (load.n || 0) + value.length; $('msg').textContent = 'Loading the network, ' + (load.n / 1e6).toFixed(1) + ' MB'; } return JSON.parse(await new Blob(parts).text());
@@ -408,11 +423,13 @@ async function load(name) {
     O.g = $('ov').getContext('2d'); world = new World(scene, city); world.platforms(net, consist); world.covers(net); makeCars(); size(); addEventListener('resize', size); controls($('gl')); shortcuts();
     trip = new TripUI({ net, sel, $, el, bullet, color, clock, at, search, locate, highlight, toast, pickTrain, pickPlace, lines: lineRow, hosted: () => hosted, replaying: () => !!replay, live: closeTime, saved: () => extras.saved(), clear: () => { closeFind(); if (sel.cab) cab(false); for (const id of SIDE) $(id).hidden = true; deselect(); $('sheet').hidden = true; if (sel.line) { sel.line = null; world.trace(null); } } });
     extras = new Extras({ net, sel, view, $, el, bullet, badge, toast, pickTrain, pickPlace, wholeLine, flyTo, cab, setDig, dug: () => digTo, trip: () => trip, replaying: () => replay, openTime: async (src, t) => { if (!replay) await openTime(); if (replay && src && replay.src !== src) source(src); if (replay) { replay.t = clamp(t, replay.min, replay.max); replay.moved = true; } } });
+    signals = new Signals(net, scene); stops = new Stops(net, world, scene); voice = new Voice({ net, sel, $, lineName, toast }); sound = new Sound({ net });
+    extras.on.voice = v => voice.set(v); extras.on.sound = v => sound.set(v); if (extras.set.voice) voice.on = true; if (extras.set.sound) addEventListener('pointerdown', () => sound.set(extras.set.sound), { once: true });
     const on = (id, f) => $(id).onclick = f; on('open', openFind); on('tripb', () => trip.shown ? trip.close() : trip.open()); $('q').oninput = results; $('q').onkeydown = e => { if (e.key === 'Enter') $('res').querySelector('button')?.click(); }; on('near', nearMe); on('back', back); on('ride', ride); on('cab', () => cab(true)); on('hx', () => cab(false)); on('more', () => { sel.all = !sel.all; paintSheet(true); }); on('follow', () => { sel.follow = true; flyTo({}, 900); paintSheet(); });
     on('line', () => { const t = sel.train; if (sel.line) { sel.line = null; world.trace(null); pickTrain(t); } else { sel.fromLine = true; wholeLine(base(t.route), t.shape); } }); on('north', () => { if (sel.ride) { sel.ride = false; paintSheet(); } flyTo({ yaw: Math.PI / 2 }, 700); });
     on('city', () => { closeFind(); if (sel.cab) cab(false); deselect(); sel.line = null; world.trace(null); $('sheet').hidden = true; flyTo({ x: -2600, z: -1500, dist: W < 720 ? 15000 : 11000, pitch: .78, yaw: Math.PI / 2 + .5 }, 2000); }); on('inf', () => toggle('info')); on('bell', () => toggle('alerts')); on('moreb', () => toggle('menu')); on('mx', () => $('menu').hidden = true); on('ix', () => $('info').hidden = true); on('ax', () => $('alerts').hidden = true);
     on('dig', () => setDig(!digTo)); on('tm', () => replay ? closeTime() : openTime()); on('tx', closeTime); on('play', playPause); on('sp', () => { replay.speed = SPEEDS[(SPEEDS.indexOf(replay.speed) + 1) % SPEEDS.length]; paintTime(); }); on('rec', () => source('recorded')); on('sch', () => source('timetable')); $('ts').oninput = () => { replay.t = +$('ts').value; replay.moved = true; paintTime(); };
     $('lines').replaceChildren(...lineOrder.filter(r => net.byRoute[r]).map(r => { const b = el('button', SHUTTLE[r] ? 'wide' : ''); b.append(bullet(r)); if (SHUTTLE[r]) b.append(SHUTTLE[r]); b.dataset.r = r; b.title = lineName(r); b.setAttribute('aria-label', lineName(r)); b.onclick = () => { closeFind(); deselect(); wholeLine(r); }; return b; }));
-    document.fonts?.ready.then(() => { sprites.clear(); for (const p of net.places) p.tw = 0; }); window.APP = { T, get extras() { return extras; }, get trip() { return trip; }, highlight, U, cam, scene, hits, get veil() { return veil; }, net, world, view, sel, step, size, pickTrain, pickPlace, wholeLine, flyTo, cab, setDig, openTime, closeTime, get replay() { return replay; }, set fakeAlerts(a) { alerts = a; hosted = true; useAlerts(); }, alertTrack, paintAlerts, paintSheet, paintHud, bullet, renderer }; lastRef = lastUi = 0; await poll(); $('app').hidden = false; const linked = location.hash.includes('='); if (linked) started = true; requestAnimationFrame(frame); $('load').remove(); if (linked) { net.trains.size || net.refresh(now()); view.dist = 9000; await extras.openLink(); } else extras.welcome();
+    document.fonts?.ready.then(() => { sprites.clear(); for (const p of net.places) p.tw = 0; }); window.APP = { T, toast, get life() { return { signals, stops, sound, voice }; }, get extras() { return extras; }, get trip() { return trip; }, highlight, U, cam, scene, hits, get veil() { return veil; }, net, world, view, sel, step, size, pickTrain, pickPlace, wholeLine, flyTo, cab, setDig, openTime, closeTime, get replay() { return replay; }, set fakeAlerts(a) { alerts = a; hosted = true; useAlerts(); }, alertTrack, paintAlerts, paintSheet, paintHud, bullet, renderer }; lastRef = lastUi = 0; await poll(); $('app').hidden = false; const linked = location.hash.includes('='); if (linked) started = true; requestAnimationFrame(frame); $('load').remove(); if (linked) { net.trains.size || net.refresh(now()); view.dist = 9000; await extras.openLink(); } else extras.welcome();
   } catch (e) { console.error(e); $('msg').textContent = /webgl|context/i.test(e.message) ? 'This browser can’t draw 3D graphics. Turn on hardware acceleration, or try another browser.' : 'The map didn’t load. Reload the page to try again.'; }
 })();

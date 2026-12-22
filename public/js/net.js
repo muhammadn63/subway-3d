@@ -4,7 +4,10 @@ const undelta = a => { let x = 0, z = 0, n = a.length / 2, X = new Float32Array(
 const unrle = a => { const o = []; for (let i = 0; i < a.length; i += 2) for (let k = 0; k < a[i + 1]; k++) o.push(a[i] / 10); return Float32Array.from(o); };
 export const decodeTrack = e => { const [x, z] = undelta(e[0]); return { x, z, y: unrle(e[1]), w: unrle(e[2]) }; };
 
-const CARS = { 7: [11, 15.6], GS: [4, 15.6], FS: [2, 18.4], H: [4, 18.4], SI: [5, 18.4], G: [5, 18.4], C: [8, 18.4], J: [8, 18.4], Z: [8, 18.4], M: [8, 18.4], L: [8, 18.4], R: [8, 18.4], W: [8, 18.4] };
+// typical length and car model for each line. 75-foot cars run in eights, 60-foot cars in tens
+const CARS = { 7: [11, 15.6], GS: [4, 15.6], FS: [2, 22.9], H: [5, 18.4], SI: [5, 18.4], G: [5, 18.4], B: [8, 22.9], D: [8, 22.9], C: [8, 18.4], J: [8, 18.4], Z: [8, 18.4], M: [8, 18.4], L: [8, 18.4] };
+const MODEL = { 1: 'R62A', 2: 'R142', 3: 'R62', 4: 'R142 or R142A', 5: 'R142', 6: 'R62A or R142A', 7: 'R188', A: 'R211', C: 'R211', E: 'R160', B: 'R68 or R211', D: 'R68 or R211', F: 'R160', M: 'R160', G: 'R211', J: 'R160 or R179', Z: 'R160 or R179', L: 'R143 or R160', N: 'R160 or R68', Q: 'R160', R: 'R160', W: 'R160 or R68', GS: 'R62A', FS: 'R68', H: 'R211', SI: 'R211' };
+export const whatRuns = r => { const b = r.length > 1 && r.endsWith('X') ? r[0] : r; return { cars: consist(r)[0], model: MODEL[b] || 'model unknown', old: /^R6/.test(MODEL[b] || '') }; };
 export const consist = r => { const b = r.length > 1 && r.endsWith('X') ? r[0] : r; return CARS[b] || ('123456'.includes(b) ? [10, 15.6] : [10, 18.4]); };
 export const baseOf = r => r.length > 1 && r.endsWith('X') ? r[0] : r;
 export const badge = r => ({ GS: 'S', FS: 'S', H: 'S', SI: 'SIR' }[r] || (r.length > 1 && r.endsWith('X') ? r[0] : r));
